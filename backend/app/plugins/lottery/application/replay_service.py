@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.plugins.lottery.application.services import LotteryService
 from app.plugins.lottery.domain.constants import DLT_DISCLAIMER, DLT_GAME_CODE
+from app.plugins.lottery.domain.prizes import match_order, prize_tier
 from app.plugins.lottery.infrastructure.persistence.models import (
     LotteryDrawModel,
     LotteryReplayGeneratedSetModel,
@@ -41,7 +42,7 @@ class LotteryReplayService:
         result_summary = self._safe_json_loads(replay_run.result_summary_json, {})
         target_draw = self._get_target_draw(replay_run.target_issue_no)
         target = LotteryService._serialize_draw(target_draw)
-        same_period_count = int(strategy_params.get("same_period_count", 0))
+        requested_same_period = int(strategy_params.get("same_period_count", 0))
         sample_limit = int(strategy_params.get("sample_limit", replay_run.sample_size))
         training_models = self.repository.list_draws_before_issue(
             replay_run.target_issue_no,
@@ -56,23 +57,23 @@ class LotteryReplayService:
             LotteryService._serialize_draw(draw)
             for draw in training_models
             if draw.issue_no.endswith(issue_suffix)
-        ][:same_period_count]
+        ][:requested_same_period]
         return {
             **self._serialize_replay_run_summary(replay_run),
             "target_draw": target,
-            "same_period_count": same_period_count,
+            "same_period_count": len(same_period_draws),
             "strategy_params": strategy_params,
             "generated_sets": [
                 self._serialize_replay_generated_set(item, target=target)
                 for item in sorted(replay_run.generated_sets, key=lambda current: current.rank)
             ],
-            "baseline": {
+            "baseline": result_summary.get("baseline") or {
                 "simulations": replay_run.baseline_simulations,
                 "seed": strategy_params.get("seed"),
-                "average_front_match": 0,
-                "average_back_match": 0,
-                "average_score": result_summary.get("baseline_average_score", 0),
-                "any_prize_rate": 0,
+                "average_front_match": None,
+                "average_back_match": None,
+                "average_score": result_summary.get("baseline_average_score"),
+                "any_prize_rate": None,
                 "explanation": "来自已保存回放记录的随机基准摘要。",
             },
             "warnings": self._safe_json_loads(replay_run.warnings_json, []),
@@ -133,16 +134,19 @@ class LotteryReplayService:
         replay_run: LotteryReplayRunModel,
     ) -> dict[str, object]:
         result_summary = cls._safe_json_loads(replay_run.result_summary_json, {})
+        issue = replay_run.target_issue_no
+
+        def rank_by_prize(item: LotteryReplayGeneratedSetModel) -> tuple[int, int, int, int]:
+            front, back = item.front_match_count, item.back_match_count
+            return (*match_order(prize_tier(issue, front, back), front, back), item.rank)
+
         best_set = min(
             replay_run.generated_sets,
-            key=lambda item: (
-                item.prize_tier if item.prize_tier is not None else 99,
-                -item.front_match_count,
-                -item.back_match_count,
-                item.rank,
-            ),
+            key=rank_by_prize,
             default=None,
         )
+        best_key = cls._build_match_key(best_set) if best_set else None
+        best_tier = prize_tier(issue, best_set.front_match_count, best_set.back_match_count) if best_set else None
         return {
             "run_id": replay_run.id,
             "target_issue_no": replay_run.target_issue_no,
@@ -156,9 +160,16 @@ class LotteryReplayService:
             "baseline_simulations": replay_run.baseline_simulations,
             "status": replay_run.status,
             "generated_set_count": len(replay_run.generated_sets),
-            "best_match_key": cls._build_match_key(best_set) if best_set else None,
-            "best_prize_tier": best_set.prize_tier if best_set else None,
-            "result_summary": result_summary,
+            "best_match_key": best_key,
+            "best_prize_tier": best_tier,
+            "result_summary": {
+                **result_summary,
+                "best_match_key": best_key,
+                "best_baseline_percentile": (
+                    float(best_set.baseline_percentile)
+                    if best_set is not None and best_set.baseline_percentile is not None else None
+                ),
+            },
             "created_at": replay_run.created_at.isoformat(),
         }
 
@@ -203,8 +214,13 @@ class LotteryReplayService:
             "front_match_count": generated_set.front_match_count,
             "back_match_count": generated_set.back_match_count,
             "match_key": f"{generated_set.front_match_count}+{generated_set.back_match_count}",
-            "prize_tier": generated_set.prize_tier,
-            "baseline_percentile": float(generated_set.baseline_percentile or 0),
+            "prize_tier": (
+                prize_tier(str(target["issue_no"]), generated_set.front_match_count, generated_set.back_match_count)
+                if target else generated_set.prize_tier
+            ),
+            "baseline_percentile": (
+                float(generated_set.baseline_percentile) if generated_set.baseline_percentile is not None else None
+            ),
         }
 
     @staticmethod
@@ -295,6 +311,7 @@ class LotteryReplayService:
             coverage_weight=float(strategy_weights["coverage"]),
         )
         baseline = self._build_random_baseline(
+            target_issue_no=target_issue_no,
             target_front_numbers=list(target["front_numbers"]),
             target_back_numbers=list(target["back_numbers"]),
             simulations=baseline_simulations,
@@ -427,6 +444,7 @@ class LotteryReplayService:
                 LotteryService._serialize_draw(draw) for draw in training_models
             ]
             baseline = self._build_random_baseline(
+                target_issue_no=str(target["issue_no"]),
                 target_front_numbers=list(target["front_numbers"]),
                 target_back_numbers=list(target["back_numbers"]),
                 simulations=baseline_simulations,
@@ -574,6 +592,7 @@ class LotteryReplayService:
     @staticmethod
     def _build_random_baseline(
         *,
+        target_issue_no: str,
         target_front_numbers: list[int],
         target_back_numbers: list[int],
         simulations: int,
@@ -595,7 +614,7 @@ class LotteryReplayService:
             scores.append(score)
             front_matches.append(front_count)
             back_matches.append(back_count)
-            if LotteryReplayService._resolve_prize_tier(front_count, back_count) is not None:
+            if prize_tier(target_issue_no, front_count, back_count) is not None:
                 any_prize_count += 1
 
         return {
@@ -1062,7 +1081,8 @@ class LotteryReplayService:
             "front_match_count": front_match_count,
             "back_match_count": back_match_count,
             "match_key": f"{front_match_count}+{back_match_count}",
-            "prize_tier": LotteryReplayService._resolve_prize_tier(
+            "prize_tier": prize_tier(
+                str(target["issue_no"]),
                 front_match_count,
                 back_match_count,
             ),
@@ -1070,36 +1090,13 @@ class LotteryReplayService:
         }
 
     @staticmethod
-    def _resolve_prize_tier(front_match_count: int, back_match_count: int) -> int | None:
-        prize_rules = {
-            (5, 2): 1,
-            (5, 1): 2,
-            (5, 0): 3,
-            (4, 2): 3,
-            (4, 1): 4,
-            (4, 0): 5,
-            (3, 2): 5,
-            (3, 1): 6,
-            (2, 2): 6,
-            (3, 0): 7,
-            (2, 1): 7,
-            (1, 2): 7,
-            (0, 2): 7,
-        }
-        return prize_rules.get((front_match_count, back_match_count))
-
-    @staticmethod
     def _build_result_summary(
         generated_sets: list[dict[str, object]],
         baseline: dict[str, object],
     ) -> dict[str, object]:
-        best_set = max(
+        best_set = min(
             generated_sets,
-            key=lambda item: (
-                int(item["front_match_count"]),
-                int(item["back_match_count"]),
-                float(item["baseline_percentile"]),
-            ),
+            key=lambda item: match_order(item["prize_tier"], item["front_match_count"], item["back_match_count"]),
             default=None,
         )
         return {
@@ -1107,4 +1104,5 @@ class LotteryReplayService:
             "best_match_key": best_set["match_key"] if best_set else None,
             "best_baseline_percentile": best_set["baseline_percentile"] if best_set else None,
             "baseline_average_score": baseline["average_score"],
+            "baseline": {key: value for key, value in baseline.items() if key != "scores"},
         }

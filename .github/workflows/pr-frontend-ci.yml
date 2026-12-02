@@ -30,5 +30,9 @@ jobs:
           cache-dependency-path: frontend/pnpm-lock.yaml
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
+      - name: Verify DLT schedule across time zones
+        run: node --experimental-strip-types --test tests/drawSchedule.test.mjs
+        env:
+          TZ: America/New_York
       - name: Build and typecheck frontend
         run: pnpm run build

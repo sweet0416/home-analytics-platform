@@ -7,21 +7,21 @@
       </div>
       <div class="draw-countdown">
         <div>
-          <span>下次开奖</span>
+          <span>预计下次开奖</span>
           <strong>{{ nextDrawDateTime }}</strong>
         </div>
         <div>
           <span>倒计时</span>
           <strong>{{ nextDrawCountdown }}</strong>
         </div>
-        <small>周一 / 周三 / 周六 21:10</small>
+        <small>{{ drawScheduleLabel }}</small>
       </div>
       <div class="history-actions">
         <el-button
           type="primary"
           :icon="Refresh"
           :loading="lottery.syncing"
-          @click="lottery.syncNow"
+          @click="syncHistory"
         >
           同步
         </el-button>
@@ -29,14 +29,19 @@
     </section>
 
     <DltModuleNav />
+    <el-alert v-if="lottery.syncError" type="warning" :closable="false" :title="lottery.syncError" />
 
     <section class="panel">
       <div class="panel-header">
         <h2 class="panel-title">开奖记录</h2>
-        <span class="table-meta">共 {{ lottery.draws?.pagination.total ?? 0 }} 期</span>
+        <span v-if="history" class="table-meta">共 {{ history.pagination.total }} 期</span>
       </div>
       <div class="panel-body">
-        <el-table v-if="lottery.draws?.items.length" :data="lottery.draws.items" class="draw-table">
+        <p v-if="pageLoading" role="status">正在读取开奖记录…</p>
+        <el-alert v-else-if="pageError" type="error" :closable="false" :title="pageError">
+          <el-button link @click="loadPage">重新读取</el-button>
+        </el-alert>
+        <el-table v-else-if="history?.items.length" :data="history.items" class="draw-table">
           <el-table-column prop="issue_no" label="期号" width="120" />
           <el-table-column prop="draw_date" label="开奖日期" width="130" />
           <el-table-column label="前区" min-width="190">
@@ -75,11 +80,11 @@
           title="暂无开奖数据"
           description="点击同步后会优先从官方来源获取数据，异常时自动使用备用源。"
         />
-        <div v-if="lottery.draws?.pagination.total" class="history-pagination">
+        <div v-if="history?.pagination.total" class="history-pagination">
           <el-pagination
             v-model:current-page="currentDrawPage"
             v-model:page-size="drawPageSize"
-            :total="lottery.draws.pagination.total"
+            :total="history.pagination.total"
             :page-sizes="[20, 50, 100, 200]"
             background
             layout="total, sizes, prev, pager, next, jumper"
@@ -195,9 +200,10 @@ import { Refresh } from '@element-plus/icons-vue';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 
 import EmptyState from '@/components/common/EmptyState.vue';
-import type { LotterySyncRun, LotterySyncRunDetail } from '@/plugins/lottery/api';
+import { fetchDraws, type DrawPage, type LotterySyncRun, type LotterySyncRunDetail } from '@/plugins/lottery/api';
 import DltModuleNav from '@/plugins/lottery/components/DltModuleNav.vue';
 import LotteryBall from '@/plugins/lottery/components/LotteryBall.vue';
+import { calculateNextDltDraw, drawScheduleLabel, formatDrawTime, formatCountdown } from '@/plugins/lottery/drawSchedule';
 import { lotterySyncSourceLabel } from '@/plugins/lottery/sourceLabels';
 import { useLotteryStore } from '@/plugins/lottery/store';
 
@@ -208,7 +214,7 @@ const drawPageSize = ref(20);
 let countdownTimer: number | undefined;
 
 const nextDrawAt = computed(() => calculateNextDltDraw(now.value));
-const nextDrawDateTime = computed(() => formatDateTime(nextDrawAt.value.toISOString()));
+const nextDrawDateTime = computed(() => formatDrawTime(nextDrawAt.value));
 const nextDrawCountdown = computed(() => formatCountdown(nextDrawAt.value.getTime() - now.value.getTime()));
 
 function formatMoney(value: string | null): string {
@@ -273,49 +279,44 @@ function syncDetailGroups(row: LotterySyncRun): Array<{
     .filter((group) => group.items.length > 0);
 }
 
-function calculateNextDltDraw(current: Date): Date {
-  const drawWeekdays = [1, 3, 6];
-  const drawHour = 21;
-  const drawMinute = 10;
+const history = ref<DrawPage | null>(null);
+const pageLoading = ref(true);
+const pageError = ref('');
+let latestRequest = 0;
 
-  for (let offset = 0; offset <= 7; offset += 1) {
-    const candidate = new Date(current);
-    candidate.setDate(current.getDate() + offset);
-    candidate.setHours(drawHour, drawMinute, 0, 0);
-    if (drawWeekdays.includes(candidate.getDay()) && candidate.getTime() > current.getTime()) {
-      return candidate;
-    }
+async function loadPage(): Promise<void> {
+  const request = ++latestRequest;
+  pageLoading.value = true;
+  pageError.value = '';
+  try {
+    const result = await fetchDraws(currentDrawPage.value, drawPageSize.value);
+    if (request === latestRequest) history.value = result;
+  } catch {
+    if (request === latestRequest) pageError.value = '开奖记录读取失败，请重试。';
+  } finally {
+    if (request === latestRequest) pageLoading.value = false;
   }
-
-  const fallback = new Date(current);
-  fallback.setDate(current.getDate() + 1);
-  fallback.setHours(drawHour, drawMinute, 0, 0);
-  return fallback;
 }
 
-function formatCountdown(milliseconds: number): string {
-  const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000));
-  const days = Math.floor(totalSeconds / 86400);
-  const hours = Math.floor((totalSeconds % 86400) / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  const clock = [hours, minutes, seconds].map((item) => String(item).padStart(2, '0')).join(':');
-  return days > 0 ? `${days}天 ${clock}` : clock;
+async function syncHistory(): Promise<void> {
+  await lottery.syncNow();
+  await loadPage();
 }
 
 async function handleDrawPageChange(page: number): Promise<void> {
   currentDrawPage.value = page;
-  await lottery.loadDraws(currentDrawPage.value, drawPageSize.value);
+  await loadPage();
 }
 
 async function handleDrawPageSizeChange(pageSize: number): Promise<void> {
   drawPageSize.value = pageSize;
   currentDrawPage.value = 1;
-  await lottery.loadDraws(currentDrawPage.value, drawPageSize.value);
+  await loadPage();
 }
 
 onMounted(() => {
-  void lottery.loadOverview();
+  void loadPage();
+  void lottery.loadSyncState();
   countdownTimer = window.setInterval(() => {
     now.value = new Date();
   }, 1000);

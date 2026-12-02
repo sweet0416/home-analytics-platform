@@ -304,7 +304,7 @@ const baselineValue = computed(() =>
 );
 const baselineMeta = computed(() => {
   if (!lottery.replayRun) return '随机抽样次数';
-  return `均值 ${lottery.replayRun.baseline.average_score} · 中奖率 ${formatPercentile(lottery.replayRun.baseline.any_prize_rate)}`;
+  return `均值 ${lottery.replayRun.baseline.average_score ?? '未记录'} · 中奖率 ${formatPercentile(lottery.replayRun.baseline.any_prize_rate)}`;
 });
 const warnings = computed(() => lottery.replayRun?.warnings ?? lottery.replayContext?.warnings ?? []);
 const samePeriodDeviation = computed(
@@ -425,7 +425,8 @@ function parseSeed(): number | null {
   return Number.isInteger(parsed) && parsed >= 0 ? parsed : null;
 }
 
-function formatPercentile(value: number): string {
+function formatPercentile(value: number | null): string {
+  if (value == null) return '未记录';
   return `${(value * 100).toFixed(2)}%`;
 }
 

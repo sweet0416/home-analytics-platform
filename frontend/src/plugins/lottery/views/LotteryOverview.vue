@@ -24,11 +24,11 @@
     <DisclaimerAlert v-if="lottery.disclaimer" :text="lottery.disclaimer" />
 
     <el-alert
-      v-if="lottery.syncError"
+      v-if="lottery.error || lottery.syncError || statsError"
       class="sync-alert"
       type="warning"
       :closable="false"
-      :title="lottery.syncError"
+      :title="[lottery.error, lottery.syncError, statsError].filter(Boolean).join(' ')"
       show-icon
     />
 
@@ -67,6 +67,7 @@
               <span>奖池 {{ formatMoney(latestDraw.pool_amount) }}</span>
             </div>
           </div>
+          <p v-else-if="!lottery.draws" role="status">{{ lottery.loading ? '正在读取开奖数据…' : '开奖数据暂不可用' }}</p>
           <EmptyState
             v-else
             title="暂无开奖数据"
@@ -77,8 +78,8 @@
 
       <div class="panel countdown-panel">
         <div class="panel-header">
-          <h2 class="panel-title">下期开奖</h2>
-          <span class="panel-meta">周一 / 周三 / 周六 21:10</span>
+          <h2 class="panel-title">预计下期开奖</h2>
+          <span class="panel-meta">{{ drawScheduleLabel }}</span>
         </div>
         <div class="panel-body countdown-body">
           <div class="countdown-value">{{ nextDrawCountdown }}</div>
@@ -99,7 +100,7 @@
       <div class="panel-header">
         <div>
           <h2 class="panel-title">统计信号</h2>
-          <span class="panel-meta">基于最近 {{ lottery.statistics?.sample_size ?? 0 }} 期</span>
+          <span class="panel-meta">基于最近 {{ lottery.statistics?.sample_size ?? '--' }} 期</span>
         </div>
         <RouterLink to="/lottery/dlt/statistics" class="panel-link">完整统计</RouterLink>
       </div>
@@ -205,6 +206,19 @@
         <InfoBlock label="基本投注" :value="basePrice" meta="每注价格" />
         <InfoBlock label="追加投注" :value="addonPrice" :meta="addonMeta" />
       </div>
+      <details v-if="fixedPrizeTiers.length" class="fixed-prizes">
+        <summary>现行固定奖金额</summary>
+        <table>
+          <thead><tr><th>奖级</th><th>奖池低于 8 亿元</th><th>奖池达到 8 亿元</th></tr></thead>
+          <tbody>
+            <tr v-for="row in fixedPrizeTiers" :key="row.tier">
+              <th scope="row">{{ row.tier_name }}</th>
+              <td>{{ formatMoney(row.base_prize_amount) }} 元</td>
+              <td>{{ row.base_prize_amount_high_pool == null ? '未提供' : formatMoney(row.base_prize_amount_high_pool) + ' 元' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </details>
     </section>
   </div>
 </template>
@@ -219,11 +233,13 @@ import type { LotteryDraw, LotteryNumberFrequency } from '@/plugins/lottery/api'
 import DisclaimerAlert from '@/plugins/lottery/components/DisclaimerAlert.vue';
 import DltModuleNav from '@/plugins/lottery/components/DltModuleNav.vue';
 import LotteryBall from '@/plugins/lottery/components/LotteryBall.vue';
+import { calculateNextDltDraw, drawScheduleLabel, formatDrawTime, formatCountdown } from '@/plugins/lottery/drawSchedule';
 import { lotterySyncSourceLabel } from '@/plugins/lottery/sourceLabels';
 import { useLotteryStore } from '@/plugins/lottery/store';
 
 const lottery = useLotteryStore();
 const now = ref(new Date());
+const statsError = ref('');
 const backfillStartPage = ref(2);
 const backfillPageCount = ref(5);
 const backfillPageSize = ref(100);
@@ -325,10 +341,14 @@ const latestDrawDate = computed(() =>
   latestDraw.value ? `${latestDraw.value.draw_date} 开奖` : '等待同步',
 );
 const nextDrawAt = computed(() => calculateNextDltDraw(now.value));
-const nextDrawDateTime = computed(() => formatDateTime(nextDrawAt.value.toISOString()));
+const nextDrawDateTime = computed(() => formatDrawTime(nextDrawAt.value));
 const nextDrawCountdown = computed(() =>
   formatCountdown(nextDrawAt.value.getTime() - now.value.getTime()),
 );
+const fixedPrizeTiers = computed(() => {
+  const tiers = lottery.rule?.prize_tiers.filter(row => !row.is_floating) ?? [];
+  return tiers.filter((row, index) => tiers.findIndex(other => other.tier === row.tier) === index);
+});
 const frontRule = computed(() =>
   lottery.rule ? `${lottery.rule.front.min}-${lottery.rule.front.max}` : '--',
 );
@@ -340,7 +360,7 @@ const backMeta = computed(() => `${lottery.rule?.back.count ?? 2} 个号码`);
 const basePrice = computed(() => (lottery.rule ? `${lottery.rule.base_price} 元` : '--'));
 const addonPrice = computed(() => (lottery.rule ? `${lottery.rule.addon_price} 元` : '--'));
 const addonMeta = computed(() => (lottery.rule?.addon_supported ? '支持追加' : '不支持追加'));
-const drawTotal = computed(() => String(lottery.draws?.pagination.total ?? 0));
+const drawTotal = computed(() => String(lottery.draws?.pagination.total ?? '--'));
 const coverageLatestIssue = computed(() => lottery.drawCoverage?.latest_issue_no ?? '--');
 const coverageLatestDate = computed(() =>
   lottery.drawCoverage?.latest_draw_date ?? '等待同步',
@@ -362,7 +382,7 @@ const coverageStatus = computed(() => lottery.drawCoverage?.status_label ?? '读
 const coverageDescription = computed(
   () => lottery.drawCoverage?.description ?? '正在读取数据库覆盖范围。',
 );
-const statisticsSampleSize = computed(() => String(lottery.statistics?.sample_size ?? 0));
+const statisticsSampleSize = computed(() => String(lottery.statistics?.sample_size ?? '--'));
 const statisticsLatestIssue = computed(() =>
   lottery.statistics?.latest_issue_no ? `最新样本 ${lottery.statistics.latest_issue_no}` : '等待统计',
 );
@@ -372,7 +392,7 @@ const backHotNumbers = computed(() => lottery.statistics?.hot_numbers.back.slice
 const backColdNumbers = computed(() => lottery.statistics?.cold_numbers.back.slice(0, 4) ?? []);
 const syncStatusText = computed(() => {
   const status = lottery.latestSyncRun?.status;
-  if (!status) return '未同步';
+  if (!status) return lottery.syncStatus ? '未同步' : '--';
   const labels: Record<string, string> = {
     running: '同步中',
     success: '成功',
@@ -471,39 +491,9 @@ function formatDateTime(value: string | null): string {
   return new Date(value).toLocaleString('zh-CN', { hour12: false });
 }
 
-function calculateNextDltDraw(current: Date): Date {
-  const drawWeekdays = [1, 3, 6];
-  const drawHour = 21;
-  const drawMinute = 10;
-
-  for (let offset = 0; offset <= 7; offset += 1) {
-    const candidate = new Date(current);
-    candidate.setDate(current.getDate() + offset);
-    candidate.setHours(drawHour, drawMinute, 0, 0);
-    if (drawWeekdays.includes(candidate.getDay()) && candidate.getTime() > current.getTime()) {
-      return candidate;
-    }
-  }
-
-  const fallback = new Date(current);
-  fallback.setDate(current.getDate() + 1);
-  fallback.setHours(drawHour, drawMinute, 0, 0);
-  return fallback;
-}
-
-function formatCountdown(milliseconds: number): string {
-  const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000));
-  const days = Math.floor(totalSeconds / 86400);
-  const hours = Math.floor((totalSeconds % 86400) / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  const clock = [hours, minutes, seconds].map((item) => String(item).padStart(2, '0')).join(':');
-  return days > 0 ? `${days}天 ${clock}` : clock;
-}
-
 async function handleSync(): Promise<void> {
   await lottery.syncNow();
-  await lottery.loadStatistics();
+  if (!lottery.syncError) statsError.value = '';
 }
 
 async function handleBackfill(): Promise<void> {
@@ -517,8 +507,11 @@ async function handleBackfill(): Promise<void> {
 }
 
 async function loadWorkbench(): Promise<void> {
-  await lottery.loadOverview();
-  await lottery.loadStatistics();
+  const [, stats] = await Promise.allSettled([lottery.loadOverview(), lottery.loadStatistics()]);
+  if (stats.status === 'rejected') {
+    lottery.statistics = null;
+    statsError.value = '统计样本读取失败，请刷新重试。';
+  }
 }
 
 onMounted(() => {
@@ -867,5 +860,17 @@ async function refreshBackfillProgress(): Promise<void> {
     align-items: stretch;
     flex-direction: column;
   }
+}
+.fixed-prizes {
+  padding: 0 1rem 1rem;
+}
+.fixed-prizes summary {
+  cursor: pointer;
+}
+.fixed-prizes table {
+  margin-top: .6rem;
+  border-spacing: .8rem .3rem;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
 }
 </style>

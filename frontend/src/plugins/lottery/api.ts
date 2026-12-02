@@ -14,6 +14,7 @@ export interface PrizeTier {
   back_match_count: number;
   is_floating: boolean;
   base_prize_amount: string | null;
+  base_prize_amount_high_pool?: string | null;
   addon_multiplier: string | null;
   description: string;
 }
@@ -586,6 +587,7 @@ export interface LotteryBacktestHit {
   tier_name: string;
   is_floating: boolean;
   base_prize_amount: number | null;
+  base_prize_amount_high_pool?: number | null;
 }
 
 export interface LotteryBacktestDistribution {
@@ -609,8 +611,10 @@ export interface LotteryBacktestAnalysis {
   addon_cost: number;
   total_cost: number;
   fixed_prize_return: number;
+  fixed_prize_return_high_pool?: number;
   floating_hit_count: number;
   net_fixed_result: number;
+  net_fixed_result_high_pool?: number;
   hit_count: number;
   no_prize_count: number;
   highest_hit: LotteryBacktestHit | null;
@@ -702,16 +706,16 @@ export interface LotteryReplayGeneratedSet extends LotteryRecommendationSet {
   back_match_count: number;
   match_key: string;
   prize_tier: number | null;
-  baseline_percentile: number;
+  baseline_percentile: number | null;
 }
 
 export interface LotteryReplayBaseline {
   simulations: number;
   seed: number | null;
-  average_front_match: number;
-  average_back_match: number;
-  average_score: number;
-  any_prize_rate: number;
+  average_front_match: number | null;
+  average_back_match: number | null;
+  average_score: number | null;
+  any_prize_rate: number | null;
   explanation: string;
 }
 

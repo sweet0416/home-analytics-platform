@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -48,8 +49,8 @@ class DrawValidator:
     def validate_dlt_record(self, record: DrawRecord) -> None:
         if record.game_code != DLT_GAME_CODE:
             self._raise(f"Unsupported game code: {record.game_code}")
-        if not record.issue_no.strip():
-            self._raise("Issue number is required.")
+        if not re.fullmatch(r"[0-9]{5}", record.issue_no) or record.issue_no.endswith("000"):
+            self._raise("DLT issue number must be a five-digit year and issue sequence.")
         if len(record.front_numbers) != 5:
             self._raise("DLT front area must contain exactly 5 numbers.")
         if len(record.back_numbers) != 2:

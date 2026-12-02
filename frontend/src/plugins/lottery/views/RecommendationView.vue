@@ -33,6 +33,7 @@
       class="recommendation-disclaimer"
     />
 
+    <el-alert v-if="generationError" :title="generationError" type="error" :closable="false" show-icon />
     <section class="panel control-panel">
       <div class="panel-header">
         <h2 class="panel-title">推荐参数</h2>
@@ -122,7 +123,7 @@
 
     <div class="grid metrics recommendation-metrics">
       <MetricCard label="目标期号" :value="targetIssue" :meta="issueSuffix" />
-      <MetricCard label="样本期数" :value="sampleSize" meta="用于冷热与遗漏统计" />
+      <MetricCard label="样本期数" :value="sampleSize" meta="仅使用目标期之前的开奖" />
       <MetricCard label="同期窗口" :value="samePeriodWindow" meta="同序号历史开奖" />
       <MetricCard label="推荐组合" :value="recommendationCount" meta="每组 5 + 2" />
     </div>
@@ -265,6 +266,7 @@
 
 <script setup lang="ts">
 import { Refresh } from '@element-plus/icons-vue';
+import { isAxiosError } from 'axios';
 import { computed, ref } from 'vue';
 
 import EmptyState from '@/components/common/EmptyState.vue';
@@ -301,6 +303,7 @@ const structureWeight = ref(defaultStrategyWeights.structure);
 const coOccurrenceWeight = ref(defaultStrategyWeights.co_occurrence);
 const coverageWeight = ref(defaultStrategyWeights.coverage);
 const recommendationLoading = ref(false);
+const generationError = ref('');
 const fallbackDisclaimer = '本结果仅基于历史统计分析，仅供娱乐，不代表未来开奖结果。';
 
 const targetIssue = computed(() => lottery.recommendations?.target_issue_no ?? '--');
@@ -350,7 +353,10 @@ const explanationSections = computed<LotteryExplanationSection[]>(() => [
 ]);
 
 async function reloadRecommendations(): Promise<void> {
+  if (recommendationLoading.value) return;
   recommendationLoading.value = true;
+  generationError.value = '';
+  lottery.recommendations = null;
   try {
     await lottery.loadRecommendations(
       targetIssueInput.value.trim() || undefined,
@@ -366,6 +372,9 @@ async function reloadRecommendations(): Promise<void> {
         coverage: coverageWeight.value,
       },
     );
+  } catch (error) {
+    const message = isAxiosError(error) ? error.response?.data?.message : null;
+    generationError.value = typeof message === 'string' ? '生成失败：' + message : '生成失败，请检查目标期号后重试。';
   } finally {
     recommendationLoading.value = false;
   }
