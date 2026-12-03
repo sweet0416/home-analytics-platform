@@ -3,7 +3,7 @@
     <section class="page-header backtest-header">
       <div>
         <h1 class="page-title">组合回测</h1>
-        <div class="page-subtitle">把一组 5+2 放回历史开奖里验证命中表现</div>
+        <div class="page-subtitle">用现行规则对照历史开奖号码，分别估算奖池低于 8 亿元和达到 8 亿元时的固定奖。</div>
       </div>
       <div class="backtest-actions">
         <el-checkbox v-model="form.addon">按追加成本计算</el-checkbox>
@@ -119,7 +119,7 @@
           <el-select v-model="poolSortMode" class="pool-sort-select" size="small" :disabled="!backtestPool.length">
             <el-option label="手动顺序" value="manual" />
             <el-option label="收藏优先" value="favorite" />
-            <el-option label="净值最高" value="net" />
+            <el-option label="低奖池净值最高" value="net" />
             <el-option label="中奖最多" value="hits" />
             <el-option label="最高命中" value="highest" />
           </el-select>
@@ -250,7 +250,7 @@
             <span>{{ item.analysis.hit_count }} / {{ item.analysis.sample_size }}</span>
             <span>{{ item.analysis.highest_hit?.match_key ?? '--' }}</span>
             <div class="batch-result-actions">
-              <strong>{{ formatCurrency(item.analysis.net_fixed_result) }}</strong>
+              <strong>{{ formatPrizeRange(item.analysis.net_fixed_result, item.analysis.net_fixed_result_high_pool) }}</strong>
               <el-button link size="small" @click="toggleBatchDetails(item.id)">
                 {{ isBatchDetailsExpanded(item.id) ? '收起明细' : '查看明细' }}
               </el-button>
@@ -274,7 +274,7 @@
                 <div class="batch-hit-balls">
                   <span>前区命中 {{ formatNumberList(hit.front_matches) }}</span>
                   <span>后区命中 {{ formatNumberList(hit.back_matches) }}</span>
-                  <span>{{ hit.is_floating ? '浮动奖' : `固定奖 ${formatCurrency(hit.base_prize_amount ?? 0)}` }}</span>
+                  <span>{{ hit.is_floating ? '浮动奖' : `固定奖 ${formatPrizeRange(hit.base_prize_amount, hit.base_prize_amount_high_pool)}` }}</span>
                 </div>
               </article>
             </div>
@@ -328,7 +328,7 @@
           </div>
           <div>
             <span>固定奖回报</span>
-            <strong>{{ formatCurrency(lottery.backtest.fixed_prize_return) }}</strong>
+            <strong>{{ formatPrizeRange(lottery.backtest.fixed_prize_return, lottery.backtest.fixed_prize_return_high_pool) }}</strong>
           </div>
           <div>
             <span>浮动奖命中</span>
@@ -374,7 +374,7 @@
             <span>前区命中 {{ formatNumberList(hit.front_matches) }}</span>
             <span>后区命中 {{ formatNumberList(hit.back_matches) }}</span>
             <span>
-              {{ hit.is_floating ? '浮动奖，未估算金额' : `固定奖 ${formatCurrency(hit.base_prize_amount ?? 0)}` }}
+              {{ hit.is_floating ? '浮动奖，未估算金额' : `固定奖 ${formatPrizeRange(hit.base_prize_amount, hit.base_prize_amount_high_pool)}` }}
             </span>
           </div>
         </article>
@@ -506,11 +506,11 @@ const hitRate = computed(() => {
 });
 const highestHitLabel = computed(() => lottery.backtest?.highest_hit?.match_key ?? '--');
 const highestHitMeta = computed(() => lottery.backtest?.highest_hit?.tier_name ?? '暂无命中奖级');
-const netFixedResult = computed(() => formatCurrency(lottery.backtest?.net_fixed_result ?? 0));
+const netFixedResult = computed(() => formatPrizeRange(lottery.backtest?.net_fixed_result, lottery.backtest?.net_fixed_result_high_pool));
 const costSummary = computed(() => {
   const result = lottery.backtest;
   if (!result) return '--';
-  return `总成本 ${formatCurrency(result.total_cost)} / 固定奖回报 ${formatCurrency(result.fixed_prize_return)}`;
+  return `总成本 ${formatCurrency(result.total_cost)} / 固定奖回报 ${formatPrizeRange(result.fixed_prize_return, result.fixed_prize_return_high_pool)}`;
 });
 const visibleDistribution = computed(
   () => lottery.backtest?.distribution.filter((item) => item.count > 0).slice(0, 12) ?? [],
@@ -520,7 +520,7 @@ const batchSummary = computed(() => {
   const best = [...batchResults.value].sort(
     (left, right) => right.analysis.net_fixed_result - left.analysis.net_fixed_result,
   )[0];
-  return `共 ${batchResults.value.length} 组，净值最高：${best.label} ${formatCurrency(best.analysis.net_fixed_result)}`;
+  return `共 ${batchResults.value.length} 组，低奖池净值最高：${best.label} ${formatCurrency(best.analysis.net_fixed_result)}`;
 });
 const sortedBacktestPool = computed(() => sortPoolItems(backtestPool.value));
 const sortedBatchResults = computed(() => sortBatchResults(batchResults.value));
@@ -586,12 +586,16 @@ async function handleBatchBacktest(): Promise<void> {
   batchAnalyzing.value = true;
   try {
     const results: BatchBacktestResult[] = [];
-    for (const item of backtestPool.value) {
+    const pool = backtestPool.value.map(item => ({
+      ...item, frontNumbers: [...item.frontNumbers], backNumbers: [...item.backNumbers],
+    }));
+    const { addon, hitLimit } = form;
+    for (const item of pool) {
       const analysis = await backtestNumbersRequest({
         front_numbers: [...item.frontNumbers],
         back_numbers: [...item.backNumbers],
-        addon: form.addon,
-        hit_limit: form.hitLimit,
+        addon,
+        hit_limit: hitLimit,
       });
       results.push({ ...item, analysis });
     }
@@ -873,11 +877,11 @@ function exportBatchResultsCsv(): void {
   const rows: Array<Array<number | string | null | undefined>> = [
     ['Home Analytics Platform', '大乐透组合回测'],
     ['导出时间', new Date().toLocaleString('zh-CN')],
-    ['追加计算', form.addon ? '是' : '否'],
-    ['命中明细上限', form.hitLimit],
+    ['追加计算', batchResults.value[0].analysis.addon ? '是' : '否'],
+    ['命中明细上限', batchResults.value[0].analysis.hit_preview_limit],
     [],
     ['汇总'],
-    ['组合', '号码', '中奖期数', '历史样本', '最高命中', '固定奖净值'],
+    ['组合', '号码', '中奖期数', '历史样本', '最高命中', '固定奖净值（奖池低于8亿）', '固定奖净值（奖池达到8亿）'],
   ];
 
   for (const item of sortedBatchResults.value) {
@@ -888,18 +892,19 @@ function exportBatchResultsCsv(): void {
       item.analysis.sample_size,
       item.analysis.highest_hit?.match_key ?? '--',
       item.analysis.net_fixed_result,
+      item.analysis.net_fixed_result_high_pool,
     ]);
   }
 
   rows.push(
     [],
     ['命中明细'],
-    ['组合', '期号', '开奖日期', '奖级', '命中结构', '前区命中', '后区命中', '固定奖金额'],
+    ['组合', '期号', '开奖日期', '奖级', '命中结构', '前区命中', '后区命中', '固定奖金额（奖池低于8亿）', '固定奖金额（奖池达到8亿）'],
   );
 
   for (const item of sortedBatchResults.value) {
     if (!item.analysis.hits.length) {
-      rows.push([item.label, '--', '--', '未命中奖级', '--', '--', '--', 0]);
+      rows.push([item.label, '--', '--', '未命中奖级', '--', '--', '--', 0, 0]);
       continue;
     }
     for (const hit of item.analysis.hits) {
@@ -911,7 +916,8 @@ function exportBatchResultsCsv(): void {
         hit.match_key,
         formatNumberList(hit.front_matches),
         formatNumberList(hit.back_matches),
-        hit.is_floating ? '浮动奖未估算' : (hit.base_prize_amount ?? 0),
+        hit.is_floating ? '浮动奖未估算' : hit.base_prize_amount,
+        hit.is_floating ? '浮动奖未估算' : hit.base_prize_amount_high_pool,
       ]);
     }
   }
@@ -1087,13 +1093,20 @@ function formatCurrency(value: number): string {
   return `¥${value.toLocaleString('zh-CN')}`;
 }
 
+function formatPrizeRange(low?: number | null, high?: number | null): string {
+  if (low == null) return '--';
+  if (high == null) return formatCurrency(low) + '（低档）';
+  if (high === low) return formatCurrency(low);
+  return formatCurrency(low) + ' 至 ' + formatCurrency(high);
+}
+
 function formatCsvRow(row: Array<number | string | null | undefined>): string {
   return row.map(escapeCsvCell).join(',');
 }
 
 function escapeCsvCell(value: number | string | null | undefined): string {
   const raw = value == null ? '' : String(value);
-  const safeValue = /^[=+\-@]/.test(raw) ? `'${raw}` : raw;
+  const safeValue = typeof value === 'string' && /^\s*[=+\-@]/.test(raw) ? `'${raw}` : raw;
   return `"${safeValue.replaceAll('"', '""')}"`;
 }
 

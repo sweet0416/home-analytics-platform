@@ -2,7 +2,7 @@ import json
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, func, or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.time import utcnow
@@ -459,16 +459,15 @@ class LotteryRepository:
         self,
         *,
         issue_suffix: str,
-        exclude_issue_no: str | None = None,
+        before_issue_no: str,
         game_code: str = DLT_GAME_CODE,
         limit: int = 5,
     ) -> list[LotteryDrawModel]:
         statement = select(LotteryDrawModel).where(
             LotteryDrawModel.game_code == game_code,
             LotteryDrawModel.issue_no.like(f"%{issue_suffix}"),
+            LotteryDrawModel.issue_no < before_issue_no,
         )
-        if exclude_issue_no is not None:
-            statement = statement.where(LotteryDrawModel.issue_no != exclude_issue_no)
 
         return list(
             self.db.scalars(
@@ -492,16 +491,33 @@ class LotteryRepository:
             .limit(1)
         )
 
-    def has_running_sync(self, game_code: str = DLT_GAME_CODE) -> bool:
-        running_id = self.db.scalar(
-            select(LotterySyncRunModel.id)
+    def has_running_sync(self, game_code: str = DLT_GAME_CODE, *, excluding_guard: str | None = None) -> bool:
+        query = select(LotterySyncRunModel.id).where(
+            LotterySyncRunModel.game_code == game_code, LotterySyncRunModel.status == "running"
+        )
+        if excluding_guard is not None:
+            query = query.where(
+                or_(
+                    LotterySyncRunModel.raw_metadata_json.is_(None),
+                    LotterySyncRunModel.raw_metadata_json != json.dumps({"sync_guard": excluding_guard}),
+                )
+            )
+        return self.db.scalar(query.limit(1)) is not None
+
+    def finish_interrupted_syncs(self, game_code: str, guard_id: str) -> None:
+        # Called only while holding this guard. Unmarked legacy runs and foreign
+        # lock identities may still be active and must keep blocking new writers.
+        now = utcnow()
+        self.db.execute(
+            update(LotterySyncRunModel)
             .where(
                 LotterySyncRunModel.game_code == game_code,
                 LotterySyncRunModel.status == "running",
+                LotterySyncRunModel.raw_metadata_json == json.dumps({"sync_guard": guard_id}),
             )
-            .limit(1)
+            .values(status="failed", finished_at=now, updated_at=now, failed_count=1,
+                    error_code="LOTTERY_SYNC_INTERRUPTED", error_message="同步进程中断，未完成本次采集。")
         )
-        return running_id is not None
 
     def create_sync_run(
         self,
@@ -512,6 +528,7 @@ class LotteryRepository:
         requested_page: int,
         requested_page_size: int,
         source_url: str | None,
+        guard_id: str | None = None,
     ) -> LotterySyncRunModel:
         run = LotterySyncRunModel(
             game_code=game_code,
@@ -521,6 +538,7 @@ class LotteryRepository:
             requested_page=requested_page,
             requested_page_size=requested_page_size,
             source_url=source_url,
+            raw_metadata_json=json.dumps({"sync_guard": guard_id}) if guard_id else None,
         )
         self.db.add(run)
         self.db.flush()

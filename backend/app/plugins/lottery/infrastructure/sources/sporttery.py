@@ -50,7 +50,19 @@ class SportteryDrawSource:
 
         try:
             raw = json.loads(payload)
+            if isinstance(raw, dict) and raw.get("success") is False:
+                raise ValueError("Sporttery reported an unsuccessful query.")
             items = self._extract_items(raw)
+            if not items:
+                pagination = raw.get("value")
+                if not (
+                    raw.get("success") is True
+                    and isinstance(pagination, dict)
+                    and pagination.get("pageNo") == page
+                    and isinstance(pagination.get("pages"), int)
+                    and 0 < pagination["pages"] < page
+                ):
+                    raise ValueError("Empty draw list without an end-of-history marker.")
             records = [self._parse_item(item, source_url) for item in items]
         except AppError:
             raise
@@ -77,13 +89,13 @@ class SportteryDrawSource:
             for key in ("list", "records", "items"):
                 value = raw.get(key)
                 if isinstance(value, list):
-                    return [item for item in value if isinstance(item, dict)]
+                    if not all(isinstance(item, dict) for item in value):
+                        raise ValueError("Unexpected item in Sporttery draw list.")
+                    return value
             for key in ("value", "data", "result"):
                 value = raw.get(key)
                 if isinstance(value, dict):
-                    extracted = self._extract_items(value)
-                    if extracted:
-                        return extracted
+                    return self._extract_items(value)
         raise AppError(
             code=ErrorCode.lottery_sync_parse_failed,
             message="Sporttery response did not contain a draw list.",
@@ -116,7 +128,7 @@ class SportteryDrawSource:
         result = self._first(item, "lotteryDrawResult", "drawResult", "result")
         if isinstance(result, str):
             numbers = [int(value) for value in re.findall(r"\d+", result)]
-            if len(numbers) >= 7:
+            if len(numbers) == 7:
                 return sorted(numbers[:5]), sorted(numbers[5:7])
 
         front = self._first(item, "frontNumbers", "frontArea", "redBalls")

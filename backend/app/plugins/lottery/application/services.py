@@ -4,7 +4,10 @@ import re
 import subprocess
 import tempfile
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
+from datetime import timedelta
 from decimal import Decimal
 from io import BytesIO
 from itertools import combinations
@@ -17,7 +20,12 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.core.config.settings import Settings, get_settings
-from app.plugins.lottery.domain.constants import DLT_DISCLAIMER, DLT_GAME_CODE
+from app.plugins.lottery.domain.constants import (
+    DLT_DISCLAIMER,
+    DLT_GAME_CODE,
+    DLT_HIGH_POOL_FIXED_AWARDS,
+)
+from app.plugins.lottery.domain.prizes import match_order, prize_tier
 from app.plugins.lottery.domain.sync import (
     DrawSource,
     DrawSourcePage,
@@ -31,6 +39,7 @@ from app.plugins.lottery.infrastructure.persistence.models import (
     LotterySyncRunModel,
 )
 from app.plugins.lottery.infrastructure.persistence.repositories import LotteryRepository
+from app.plugins.lottery.infrastructure.persistence.sync_guard import draw_sync_guard
 from app.plugins.lottery.infrastructure.sources.five_hundred import FiveHundredDrawSource
 from app.plugins.lottery.infrastructure.sources.sporttery import SportteryDrawSource
 from app.shared.exceptions.base import AppError
@@ -251,6 +260,9 @@ class LotteryService:
                     "is_floating": tier.is_floating,
                     "base_prize_amount": (
                         str(tier.base_prize_amount) if tier.base_prize_amount is not None else None
+                    ),
+                    "base_prize_amount_high_pool": (
+                        str(DLT_HIGH_POOL_FIXED_AWARDS[tier.tier]) if not tier.is_floating else None
                     ),
                     "addon_multiplier": (
                         str(tier.addon_multiplier) if tier.addon_multiplier is not None else None
@@ -979,7 +991,7 @@ class LotteryService:
             self._serialize_draw(draw)
             for draw in self.repository.list_draws_by_issue_suffix(
                 issue_suffix=issue_suffix,
-                exclude_issue_no=target_issue_no,
+                before_issue_no=target_issue_no,
                 limit=count,
             )
         ]
@@ -1024,7 +1036,7 @@ class LotteryService:
                 status_code=404,
             )
 
-        target_issue_no = self._resolve_recommendation_issue_no(issue_no, latest_draw.issue_no)
+        target_issue_no = self._resolve_recommendation_issue_no(issue_no, latest_draw)
         issue_suffix = target_issue_no[-3:]
         strategy_weights = self._normalize_recommendation_weights(
             same_period_weight=same_period_weight,
@@ -1036,13 +1048,19 @@ class LotteryService:
         )
         recent_draws = [
             self._serialize_draw(draw)
-            for draw in self.repository.list_recent_draws(limit=sample_limit)
+            for draw in self.repository.list_draws_before_issue(target_issue_no, limit=sample_limit)
         ]
+        if not recent_draws:
+            raise AppError(
+                code=ErrorCode.lottery_draw_not_found,
+                message="No draw data is available before the target issue.",
+                status_code=404,
+            )
         same_period_draws = [
             self._serialize_draw(draw)
             for draw in self.repository.list_draws_by_issue_suffix(
                 issue_suffix=issue_suffix,
-                exclude_issue_no=target_issue_no,
+                before_issue_no=target_issue_no,
                 limit=same_period_count,
             )
         ]
@@ -1200,7 +1218,7 @@ class LotteryService:
 
         all_front = [number for item in normalized for number in list(item["front_numbers"])]
         all_back = [number for item in normalized for number in list(item["back_numbers"])]
-        target_issue_no = self._next_issue_no(str(latest_draw.issue_no))
+        target_issue_no = self._next_issue_no(latest_draw)
         sample_summary = {
             "front_unique_count": len(set(all_front)),
             "back_unique_count": len(set(all_back)),
@@ -1243,6 +1261,7 @@ class LotteryService:
                 notes_json=json.dumps(notes, ensure_ascii=False),
             )
             run_id = run.id
+            self.repository.db.commit()
 
         return {
             "run_id": run_id,
@@ -1548,6 +1567,7 @@ class LotteryService:
         }
         hits: list[dict[str, object]] = []
         fixed_prize_return = 0
+        fixed_prize_return_high_pool = 0
         floating_hit_count = 0
 
         selected_front = set(front_numbers)
@@ -1566,10 +1586,13 @@ class LotteryService:
                 if prize_tier.base_prize_amount is not None
                 else None
             )
+            high_pool_prize = None
             if base_prize_amount is None:
                 floating_hit_count += 1
             else:
+                high_pool_prize = DLT_HIGH_POOL_FIXED_AWARDS[prize_tier.tier]
                 fixed_prize_return += base_prize_amount
+                fixed_prize_return_high_pool += high_pool_prize
             hit = {
                 "issue_no": draw["issue_no"],
                 "draw_date": draw["draw_date"],
@@ -1584,6 +1607,7 @@ class LotteryService:
                 "tier_name": prize_tier.tier_name,
                 "is_floating": prize_tier.is_floating,
                 "base_prize_amount": base_prize_amount,
+                "base_prize_amount_high_pool": high_pool_prize,
             }
             hits.append(hit)
 
@@ -1612,8 +1636,10 @@ class LotteryService:
             "addon_cost": addon_cost,
             "total_cost": total_cost,
             "fixed_prize_return": fixed_prize_return,
+            "fixed_prize_return_high_pool": fixed_prize_return_high_pool,
             "floating_hit_count": floating_hit_count,
             "net_fixed_result": fixed_prize_return - total_cost,
+            "net_fixed_result_high_pool": fixed_prize_return_high_pool - total_cost,
             "hit_count": len(hits),
             "no_prize_count": len(draws) - len(hits),
             "highest_hit": highest_hit,
@@ -1631,6 +1657,7 @@ class LotteryService:
                 "把你输入的 5 个前区和 2 个后区，逐期与历史开奖号码做交集。",
                 "每期得到一个命中结构，例如 3+1 表示前区命中 3 个、后区命中 1 个。",
                 "命中结构再按当前官方奖级表换算奖级；浮动奖只统计次数，不估算奖金。",
+                "固定奖分别按奖池低于8亿元、达到8亿元两个情景汇总。历史各期实发金额以当期开奖公告为准。",
                 "成本按每期买 1 注计算：普通 2 元，勾选追加后按 3 元。",
             ],
         }
@@ -1645,23 +1672,43 @@ class LotteryService:
             return self.repository.get_latest_draw_by_issue_suffix(issue_suffix=issue_no)
         return self.repository.get_draw_by_issue(issue_no)
 
-    @staticmethod
-    def _resolve_recommendation_issue_no(issue_no: str | None, latest_issue_no: str) -> str:
+    def _resolve_recommendation_issue_no(self, issue_no: str | None, latest_draw: LotteryDrawModel) -> str:
         normalized = issue_no.strip() if issue_no is not None else None
-        if normalized:
-            if len(normalized) == 3 and normalized.isdigit():
-                prefix = latest_issue_no[:-3] if len(latest_issue_no) > 3 else ""
-                return f"{prefix}{normalized}"
-            return normalized
-        if latest_issue_no.isdigit():
-            return str(int(latest_issue_no) + 1).zfill(len(latest_issue_no))
-        return latest_issue_no
+        if not normalized:
+            return self._next_issue_no(latest_draw)
+        if not re.fullmatch(r"(?:[0-9]{2})?[0-9]{3}", normalized) or normalized.endswith("000"):
+            raise AppError(
+                code=ErrorCode.validation_error,
+                message="请输入五位期号，或非零的三位期号尾号。",
+                status_code=422,
+            )
+        if len(normalized) == 3:
+            next_issue = self._next_issue_no(latest_draw)
+            if normalized == next_issue[-3:]:
+                return next_issue
+            return latest_draw.issue_no[:-3] + normalized
+        return normalized
 
-    @staticmethod
-    def _next_issue_no(latest_issue_no: str) -> str:
-        if latest_issue_no.isdigit():
-            return str(int(latest_issue_no) + 1).zfill(len(latest_issue_no))
-        return latest_issue_no
+    def _next_issue_no(self, anchor: LotteryDrawModel, *, stored_target: str | None = None) -> str:
+        issue = anchor.issue_no
+        if not re.fullmatch(r"[0-9]{5}", issue):
+            return stored_target or issue
+        incremented = f"{int(issue) + 1:05d}"
+        if anchor.draw_date.month != 12:
+            return stored_target or incremented
+        first_of_next_year = f"{(int(issue[:2]) + 1) % 100:02d}001"
+        draw_weekdays = (0, 2, 5)
+        next_date = anchor.draw_date + timedelta(days=1)
+        while next_date.weekday() not in draw_weekdays:
+            next_date += timedelta(days=1)
+        if stored_target not in (None, incremented, first_of_next_year):
+            return stored_target
+        if next_date.year == anchor.draw_date.year:
+            return incremented
+        # An imported same-year successor overrides the scheduled rollover.
+        if stored_target is not None and self.repository.get_draw_by_issue(incremented) is not None:
+            return incremented
+        return first_of_next_year
 
     @classmethod
     def _serialize_simulation_set(
@@ -2019,14 +2066,24 @@ class LotteryService:
             )
         return self._serialize_draw(draw)
 
-    def sync_draws(self, command: DrawSyncCommand) -> dict[str, object]:
-        if self.repository.has_running_sync(DLT_GAME_CODE):
-            raise AppError(
-                code=ErrorCode.lottery_sync_already_running,
-                message="A DLT sync run is already running.",
-                status_code=409,
-            )
+    @contextmanager
+    def available_sync_slot(self) -> Iterator[str | None]:
+        with draw_sync_guard(self.repository.db) as guard_id:
+            if self.repository.has_running_sync(DLT_GAME_CODE, excluding_guard=guard_id):
+                raise AppError(
+                    code=ErrorCode.lottery_sync_already_running,
+                    message="A DLT sync run is already running.",
+                    status_code=409,
+                )
+            yield guard_id
 
+    def sync_draws(self, command: DrawSyncCommand) -> dict[str, object]:
+        with self.available_sync_slot() as guard_id:
+            return self._sync_draws_locked(command, guard_id)
+
+    def _sync_draws_locked(self, command: DrawSyncCommand, guard_id: str | None) -> dict[str, object]:
+        if guard_id:
+            self.repository.finish_interrupted_syncs(DLT_GAME_CODE, guard_id)
         settings = get_settings()
         sources = self._build_dlt_sources(settings)
         run = self.repository.create_sync_run(
@@ -2036,6 +2093,7 @@ class LotteryService:
             requested_page=command.page,
             requested_page_size=command.page_size,
             source_url=sources[0].base_url,
+            guard_id=guard_id,
         )
         self.repository.db.commit()
 
@@ -2156,7 +2214,7 @@ class LotteryService:
             runs.append(run)
             for key in totals:
                 totals[key] += int(run[key])
-            if run["status"] == "failed":
+            if run["status"] == "failed" or not run["fetched_count"]:
                 break
 
         statuses = {str(run["status"]) for run in runs}
@@ -2217,6 +2275,12 @@ class LotteryService:
                 source_page = source.fetch_page(page=page, page_size=page_size)
                 for record in source_page.records:
                     validator.validate_dlt_record(record)
+                if len({record.issue_no for record in source_page.records}) != len(source_page.records):
+                    raise AppError(
+                        code=ErrorCode.lottery_sync_validation_failed,
+                        message="Draw page contains repeated issue numbers.",
+                        status_code=502,
+                    )
                 attempts.append({"source": source.source, "status": "success"})
                 logger.info(
                     "DLT sync selected source={} records={}",
@@ -2809,9 +2873,13 @@ class LotteryService:
     ) -> dict[str, object]:
         input_combinations = json.loads(run.input_combinations_json)
         recommendations = json.loads(run.recommendations_json)
+        target_issue_no = run.target_issue_no
+        anchor = self.repository.get_draw_by_issue(run.latest_issue_no)
+        if anchor is not None:
+            target_issue_no = self._next_issue_no(anchor, stored_target=target_issue_no)
         return {
             "id": run.id,
-            "target_issue_no": run.target_issue_no,
+            "target_issue_no": target_issue_no,
             "latest_issue_no": run.latest_issue_no,
             "stage_code": run.stage_code,
             "sample_size": run.sample_size,
@@ -2821,7 +2889,6 @@ class LotteryService:
                 {
                     **item,
                     **self._build_coverage_combination_metrics(
-                        rank=int(item["rank"]),
                         front_numbers=list(item["front_numbers"]),
                         back_numbers=list(item["back_numbers"]),
                     ),
@@ -2831,7 +2898,7 @@ class LotteryService:
             "sample_summary": json.loads(run.sample_summary_json),
             "recommendations": recommendations,
             "comparison": self._build_random_ticket_comparison(
-                target_issue_no=run.target_issue_no,
+                target_issue_no=target_issue_no,
                 input_combinations=input_combinations,
                 recommendations=recommendations,
             ),
@@ -2934,7 +3001,8 @@ class LotteryService:
                     "front_match_count": front_match_count,
                     "back_match_count": back_match_count,
                     "match_key": f"{front_match_count}+{back_match_count}",
-                    "prize_tier": cls._resolve_dlt_prize_tier(
+                    "prize_tier": prize_tier(
+                        str(target["issue_no"]),
                         front_match_count,
                         back_match_count,
                     ),
@@ -2944,34 +3012,14 @@ class LotteryService:
 
     @staticmethod
     def _best_random_ticket_match(items: list[dict[str, object]]) -> dict[str, object] | None:
-        return max(
+        return min(
             items,
             key=lambda item: (
-                int(item["front_match_count"]),
-                int(item["back_match_count"]),
-                -int(item["rank"]),
+                *match_order(item["prize_tier"], int(item["front_match_count"]), int(item["back_match_count"])),
+                int(item["rank"]),
             ),
             default=None,
         )
-
-    @staticmethod
-    def _resolve_dlt_prize_tier(front_match_count: int, back_match_count: int) -> int | None:
-        prize_rules = {
-            (5, 2): 1,
-            (5, 1): 2,
-            (5, 0): 3,
-            (4, 2): 3,
-            (4, 1): 4,
-            (4, 0): 5,
-            (3, 2): 5,
-            (3, 1): 6,
-            (2, 2): 6,
-            (3, 0): 7,
-            (2, 1): 7,
-            (1, 2): 7,
-            (0, 2): 7,
-        }
-        return prize_rules.get((front_match_count, back_match_count))
 
     @staticmethod
     def _build_random_ticket_comparison_summary(
@@ -2985,12 +3033,10 @@ class LotteryService:
         recommendation_key = str(recommendation_best["match_key"])
         if recommendation_key == input_key:
             return f"老板原始票和二次候选的最佳命中均为 {input_key}。"
-        input_score = int(input_best["front_match_count"]) * 10 + int(input_best["back_match_count"])
-        recommendation_score = (
-            int(recommendation_best["front_match_count"]) * 10
-            + int(recommendation_best["back_match_count"])
-        )
-        if recommendation_score > input_score:
+        if input_best["prize_tier"] == recommendation_best["prize_tier"]:
+            outcome = "均未中奖" if input_best["prize_tier"] is None else "奖级相同"
+            return f"老板原始票最佳命中 {input_key}，二次候选最佳命中 {recommendation_key}，{outcome}。"
+        if (recommendation_best["prize_tier"] or 99) < (input_best["prize_tier"] or 99):
             return f"二次候选最佳命中 {recommendation_key}，高于老板原始票最佳 {input_key}。"
         return f"老板原始票最佳命中 {input_key}，高于二次候选最佳 {recommendation_key}。"
 

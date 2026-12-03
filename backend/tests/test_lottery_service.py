@@ -1,12 +1,14 @@
 from datetime import date
 from decimal import Decimal
 
+import pytest
 from sqlalchemy.orm import Session
 
 from app.plugins.lottery.application.services import LotteryService
 from app.plugins.lottery.domain.constants import DLT_GAME_CODE
 from app.plugins.lottery.domain.sync import DrawRecord
 from app.plugins.lottery.infrastructure.persistence.repositories import LotteryRepository
+from app.shared.exceptions.base import AppError
 
 
 def test_lottery_service_serializes_current_rule(db_session: Session) -> None:
@@ -18,6 +20,34 @@ def test_lottery_service_serializes_current_rule(db_session: Session) -> None:
     assert rule["front"]["max"] == 35
     assert rule["back"]["max"] == 12
     assert len(rule["prize_tiers"]) == 13
+    observed = {
+        tier["tier"]: (tier["base_prize_amount"], tier["base_prize_amount_high_pool"])
+        for tier in rule["prize_tiers"]
+    }
+    assert observed[1] == observed[2] == (None, None)
+    assert [(Decimal(observed[n][0]), Decimal(observed[n][1])) for n in range(3, 8)] == [
+        (5000, 6666), (300, 380), (150, 200), (15, 18), (5, 7)
+    ]
+
+
+def test_backtest_fixed_awards_cover_both_pool_scenarios(db_session: Session) -> None:
+    repository = LotteryRepository(db_session)
+    repository.ensure_dlt_seed_data()
+    for issue, draw_day, front, back in [
+        ("26014", date(2026, 2, 2), [16, 18, 23, 34, 35], [1, 6]),
+        ("26015", date(2026, 2, 4), [2, 3, 4, 5, 6], [1, 6]),
+    ]:
+        repository.upsert_draw(DrawRecord(DLT_GAME_CODE, issue, draw_day, front, back))
+    db_session.commit()
+    result = LotteryService(db_session).backtest_numbers(
+        front_numbers=[16, 18, 23, 34, 35], back_numbers=[1, 6], addon=True
+    )
+    assert result["floating_hit_count"] == 1
+    assert result["fixed_prize_return"] == 5
+    assert result["fixed_prize_return_high_pool"] == 7
+    assert result["net_fixed_result"] == -1
+    assert result["net_fixed_result_high_pool"] == 1
+    assert [hit["base_prize_amount_high_pool"] for hit in result["hits"]] == [None, 7]
 
 
 def test_lottery_service_returns_basic_statistics(db_session: Session) -> None:
@@ -556,6 +586,17 @@ def test_lottery_service_accepts_issue_suffix_for_same_period(
     assert analysis["issue_suffix"] == "080"
     assert analysis["target"]["issue_no"] == "25080"
     assert [item["draw"]["issue_no"] for item in analysis["items"]] == ["24080", "23080"]
+
+    earlier = LotteryService(db_session).get_same_period_analysis(issue_no="24080", count=5)
+    assert [item["draw"]["issue_no"] for item in earlier["items"]] == ["23080"]
+
+    recommendation = LotteryService(db_session).get_recommendations(issue_no="24080", sets=1)
+    assert recommendation["sample_size"] == 1
+    assert recommendation["same_period_count"] == 1
+    for invalid in ("ABC", "12%", "25000"):
+        with pytest.raises(AppError) as error:
+            LotteryService(db_session).get_recommendations(issue_no=invalid, sets=1)
+        assert error.value.status_code == 422
 
 
 def test_lottery_service_applies_recommendation_weights(db_session: Session) -> None:

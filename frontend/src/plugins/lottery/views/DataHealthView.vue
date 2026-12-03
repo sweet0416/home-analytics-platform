@@ -15,11 +15,11 @@
     <DltModuleNav />
 
     <el-alert
-      v-if="lottery.syncError"
+      v-if="lottery.error || lottery.syncError"
       class="health-alert"
       type="warning"
       :closable="false"
-      :title="lottery.syncError"
+      :title="[lottery.error, lottery.syncError].filter(Boolean).join(' ')"
       show-icon
     />
 
@@ -272,7 +272,7 @@ const backfillForce = ref(false);
 const repairingStages = ref(false);
 let pollTimer: number | undefined;
 
-const drawTotal = computed(() => String(lottery.draws?.pagination.total ?? 0));
+const drawTotal = computed(() => String(lottery.draws?.pagination.total ?? '--'));
 const coverageLatestIssue = computed(() => lottery.drawCoverage?.latest_issue_no ?? '--');
 const coverageLatestDate = computed(() => lottery.drawCoverage?.latest_draw_date ?? '等待同步');
 const coverageEarliestIssue = computed(() => lottery.drawCoverage?.earliest_issue_no ?? '--');

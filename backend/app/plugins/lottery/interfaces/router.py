@@ -679,13 +679,8 @@ def start_backfill_draws(
     db: Session = Depends(get_db),
 ) -> ApiResponse[LotteryBackfillJobRead]:
     service = LotteryService(db)
-    if service.repository.has_running_sync():
-        raise AppError(
-            code=ErrorCode.lottery_sync_already_running,
-            message="A lottery sync or backfill task is already running.",
-            status_code=409,
-        )
-    background_tasks.add_task(_run_backfill_task, payload)
+    with service.available_sync_slot():
+        background_tasks.add_task(_run_backfill_task, payload)
     return ok(
         {
             "status": "queued",

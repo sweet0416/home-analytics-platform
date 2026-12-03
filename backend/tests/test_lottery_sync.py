@@ -1,15 +1,25 @@
+import json
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
+from io import BytesIO
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from app.plugins.lottery.application import services
 from app.plugins.lottery.application.services import LotteryService
 from app.plugins.lottery.domain.constants import DLT_GAME_CODE
-from app.plugins.lottery.domain.sync import DrawRecord, DrawSourcePage, DrawSyncCommand
+from app.plugins.lottery.domain.sync import (
+    DrawRecord,
+    DrawSourcePage,
+    DrawSyncCommand,
+    DrawValidator,
+)
 from app.plugins.lottery.infrastructure.persistence.repositories import LotteryRepository
 from app.plugins.lottery.infrastructure.sources.five_hundred import FiveHundredDrawSource
+from app.plugins.lottery.infrastructure.sources.sporttery import SportteryDrawSource
 from app.shared.exceptions.base import AppError
 from app.shared.exceptions.codes import ErrorCode
 
@@ -191,3 +201,75 @@ def test_latest_sync_run_without_data_returns_domain_error(client: TestClient) -
 
     assert response.status_code == 404
     assert response.json()["code"] == "LOTTERY_SYNC_RUN_NOT_FOUND"
+
+
+def test_confirmed_end_of_official_archive_finishes_backfill_without_fallback(db_session, monkeypatch):
+    def fetch(request, timeout):
+        assert "pageNo=31" in request.full_url
+        return BytesIO(json.dumps({
+            "success": True, "value": {"list": [], "pageNo": 31, "pages": 30}
+        }).encode())
+
+    monkeypatch.setattr("urllib.request.urlopen", fetch)
+    monkeypatch.setattr(services, "FiveHundredDrawSource", FakeFiveHundredDrawSource)
+    result = LotteryService(db_session).backfill_draws(start_page=31, page_count=5, page_size=100)
+    assert result["executed_pages"] == 1
+    assert result["status"] == "success"
+    assert result["fetched_count"] == result["failed_count"] == 0
+    assert result["runs"][0]["source"] == "sporttery"
+
+
+@pytest.mark.parametrize("items", [[], ["invalid"]])
+def test_empty_or_corrupt_first_page_is_not_accepted(monkeypatch, items):
+    source = SportteryDrawSource()
+    body = {"success": True, "value": {"list": items, "pageNo": 1, "pages": 30}}
+    monkeypatch.setattr("urllib.request.urlopen", lambda *_, **__: BytesIO(json.dumps(body).encode()))
+    with pytest.raises(AppError) as error:
+        source.fetch_page(page=1, page_size=100)
+    assert error.value.code == ErrorCode.lottery_sync_parse_failed
+
+
+def test_malformed_numbers_and_issue_ids_are_rejected():
+    with pytest.raises(AppError):
+        SportteryDrawSource()._parse_numbers({"lotteryDrawResult": "01 02 03 04 05 06 07 08"})
+    record = FakeSportteryDrawSource().fetch_page(1, 1).records[0]
+    for issue in ("broken", "215", "26-014", "26000"):
+        with pytest.raises(AppError):
+            DrawValidator().validate_dlt_record(replace(record, issue_no=issue))
+
+
+def test_duplicate_official_issues_trigger_fallback_before_writing(db_session, monkeypatch):
+    class DuplicateSource(FakeSportteryDrawSource):
+        def fetch_page(self, page, page_size):
+            result = super().fetch_page(page, page_size)
+            return replace(result, records=result.records * 2)
+
+    monkeypatch.setattr(services, "SportteryDrawSource", DuplicateSource)
+    monkeypatch.setattr(services, "FiveHundredDrawSource", FakeFiveHundredDrawSource)
+    result = LotteryService(db_session).sync_draws(DrawSyncCommand())
+    assert result["status"] == "success"
+    assert result["source"] == "500_lottery"
+    assert result["inserted_count"] == LotteryRepository(db_session).count_draws() == 1
+
+
+def test_corrected_official_draw_updates_once_and_survives_retry(db_session, monkeypatch):
+    class CorrectedSource(FakeSportteryDrawSource):
+        def fetch_page(self, page, page_size):
+            original = super().fetch_page(page, page_size)
+            return replace(original, records=[replace(original.records[0], back_numbers=[7, 8])])
+
+    repository = LotteryRepository(db_session)
+    repository.ensure_dlt_seed_data()
+    service = LotteryService(db_session)
+    command = DrawSyncCommand(page=1, page_size=100)
+    monkeypatch.setattr(services, "SportteryDrawSource", FakeSportteryDrawSource)
+    assert service.sync_draws(command)["inserted_count"] == 1
+    original_id = repository.get_draw_by_issue("25082").id
+
+    monkeypatch.setattr(services, "SportteryDrawSource", CorrectedSource)
+    assert service.sync_draws(command)["updated_count"] == 1
+    assert service.sync_draws(command)["skipped_count"] == 1
+    db_session.expire_all()
+    assert repository.count_draws() == 1
+    assert repository.get_draw_by_issue("25082").id == original_id
+    assert service.get_latest_draw()["back_numbers"] == [7, 8]

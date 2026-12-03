@@ -14,6 +14,7 @@ class PrizeTierRead(BaseModel):
     back_match_count: int
     is_floating: bool
     base_prize_amount: str | None
+    base_prize_amount_high_pool: str | None
     addon_multiplier: str | None
     description: str
 
@@ -534,6 +535,7 @@ class LotteryBacktestHitRead(BaseModel):
     tier_name: str
     is_floating: bool
     base_prize_amount: int | None
+    base_prize_amount_high_pool: int | None
 
 
 class LotteryBacktestDistributionRead(BaseModel):
@@ -557,8 +559,10 @@ class LotteryBacktestAnalysisRead(BaseModel):
     addon_cost: int
     total_cost: int
     fixed_prize_return: int
+    fixed_prize_return_high_pool: int
     floating_hit_count: int
     net_fixed_result: int
+    net_fixed_result_high_pool: int
     hit_count: int
     no_prize_count: int
     highest_hit: LotteryBacktestHitRead | None
@@ -700,16 +704,16 @@ class LotteryReplayGeneratedSetRead(BaseModel):
     back_match_count: int
     match_key: str
     prize_tier: int | None
-    baseline_percentile: float
+    baseline_percentile: float | None
 
 
 class LotteryReplayBaselineRead(BaseModel):
     simulations: int
     seed: int | None
-    average_front_match: float
-    average_back_match: float
-    average_score: float
-    any_prize_rate: float
+    average_front_match: float | None
+    average_back_match: float | None
+    average_score: float | None
+    any_prize_rate: float | None
     explanation: str
 
 

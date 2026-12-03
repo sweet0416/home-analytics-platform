@@ -14,7 +14,6 @@ import {
   fetchDisclaimer,
   fetchDrawCoverage,
   fetchDraws,
-  fetchLatestSyncRun,
   fetchNumberOmissionDetail,
   fetchOmissionStatistics,
   fetchRandomnessDiagnostics,
@@ -115,27 +114,28 @@ export const useLotteryStore = defineStore('lottery', {
       this.loading = true;
       this.error = '';
       try {
-        const [rule, draws, coverage, dataStageReport, disclaimer] = await Promise.all([
-          fetchCurrentRule(),
-          fetchDraws(),
-          fetchDrawCoverage(),
-          fetchDataStageReport(),
-          fetchDisclaimer(),
+        const [rule, draws, coverage, stages, disclaimer] = await Promise.allSettled([
+          fetchCurrentRule(), fetchDraws(), fetchDrawCoverage(), fetchDataStageReport(), fetchDisclaimer(),
         ]);
-        this.rule = rule;
-        this.draws = draws;
-        this.drawCoverage = coverage;
-        this.dataStageReport = dataStageReport;
-        this.disclaimer = disclaimer.disclaimer;
+        this.rule = rule.status === 'fulfilled' ? rule.value : null;
+        this.draws = draws.status === 'fulfilled' ? draws.value : null;
+        this.drawCoverage = coverage.status === 'fulfilled' ? coverage.value : null;
+        this.dataStageReport = stages.status === 'fulfilled' ? stages.value : null;
+        this.disclaimer = disclaimer.status === 'fulfilled' ? disclaimer.value.disclaimer : '';
+        const failed = [
+          [rule, '游戏规则'], [draws, '开奖记录'], [coverage, '数据范围'],
+          [stages, '分期报告'], [disclaimer, '提示信息'],
+        ] as const;
+        this.error = failed.filter(([result]) => result.status === 'rejected')
+          .map(([, label]) => label).join('、');
+        if (this.error) this.error += '读取失败，请刷新重试。';
         await this.loadSyncState();
-      } catch (error) {
-        this.error = error instanceof Error ? error.message : 'Failed to load lottery data';
       } finally {
         this.loading = false;
       }
     },
-    async loadDraws(page = 1, pageSize = 20): Promise<void> {
-      this.draws = await fetchDraws(page, pageSize);
+    async loadDraws(): Promise<void> {
+      this.draws = await fetchDraws();
     },
     async loadDrawCoverage(): Promise<void> {
       this.drawCoverage = await fetchDrawCoverage();
@@ -150,24 +150,12 @@ export const useLotteryStore = defineStore('lottery', {
     },
     async loadSyncState(): Promise<void> {
       this.syncError = '';
-      try {
-        const [status, runs, latest] = await Promise.allSettled([
-          fetchSyncStatus(),
-          fetchSyncRuns(),
-          fetchLatestSyncRun(),
-        ]);
-        if (status.status === 'fulfilled') {
-          this.syncStatus = status.value;
-          this.latestSyncRun = status.value.latest_run;
-        }
-        if (runs.status === 'fulfilled') {
-          this.syncRuns = runs.value;
-        }
-        if (!this.latestSyncRun && latest.status === 'fulfilled') {
-          this.latestSyncRun = latest.value;
-        }
-      } catch (error) {
-        this.syncError = error instanceof Error ? error.message : 'Failed to load sync status';
+      const [status, runs] = await Promise.allSettled([fetchSyncStatus(), fetchSyncRuns()]);
+      this.syncStatus = status.status === 'fulfilled' ? status.value : null;
+      this.syncRuns = runs.status === 'fulfilled' ? runs.value : null;
+      this.latestSyncRun = this.syncStatus?.latest_run ?? this.syncRuns?.items[0] ?? null;
+      if (status.status === 'rejected' || runs.status === 'rejected') {
+        this.syncError = '同步状态或任务记录读取失败，请刷新重试。';
       }
     },
     async loadStatistics(limit = 100, stageCode?: string): Promise<void> {
