@@ -8,7 +8,9 @@ export function useBackfillPolling(refresh: () => Promise<boolean>, onError: () 
 
   async function tick() {
     try {
-      polling.value = await refresh();
+      const keepPolling = await refresh();
+      if (disposed) return;
+      polling.value = keepPolling;
     } catch {
       if (!disposed) onError();
       polling.value = false;
@@ -18,6 +20,7 @@ export function useBackfillPolling(refresh: () => Promise<boolean>, onError: () 
 
   onScopeDispose(() => {
     disposed = true;
+    polling.value = false;
     window.clearTimeout(timer);
   });
 
