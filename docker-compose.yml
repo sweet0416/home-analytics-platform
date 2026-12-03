@@ -5,7 +5,7 @@
 
 services:
   hap-backend:
-    image: ghcr.io/sweet0416/home-analytics-platform-backend@sha256:94feb58cbda49360035cb985899408f8c1593752443c43d597faa24d1d551e3a
+    image: ghcr.io/sweet0416/home-analytics-platform-backend@sha256:0ecfeadd9f9bb19f587c5f23ef1a7e8f26052f8d10817b22d9e2702ee9a4be7e
     container_name: hap-backend
     restart: unless-stopped
     environment:
@@ -116,7 +116,7 @@ services:
       start_period: 20s
 
   hap-frontend:
-    image: ghcr.io/sweet0416/home-analytics-platform-frontend@sha256:2bc71e461135d37167f9561b448dc19e80d110b0233c5a2c843a1ba396bc2559
+    image: ghcr.io/sweet0416/home-analytics-platform-frontend@sha256:a39d4112a2831dd36571ff8740b4b5cdc0d5e83c4cad357b49968b1253dfd6e5
     container_name: hap-frontend
     restart: unless-stopped
     depends_on:
