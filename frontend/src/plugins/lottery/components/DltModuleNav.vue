@@ -44,10 +44,13 @@ function scrollActiveLinkIntoView(): void {
   if (!nav || nav.scrollWidth <= nav.clientWidth) return;
 
   const activeLink = nav.querySelector<HTMLElement>('.router-link-exact-active');
-  activeLink?.scrollIntoView({
-    behavior: 'smooth',
-    block: 'nearest',
-    inline: 'center',
+  if (!activeLink) return;
+  const link = activeLink.getBoundingClientRect();
+  const bounds = nav.getBoundingClientRect();
+  if (link.left >= bounds.left && link.right <= bounds.right) return;
+  nav.scrollBy({
+    left: link.left - bounds.left + (link.width - nav.clientWidth) / 2,
+    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
   });
 }
 

@@ -11,24 +11,24 @@
     <div class="sync-grid">
       <label class="sync-field sync-field-wide">
         <span>同步包 JSON</span>
-        <input ref="fileInput" type="file" accept="application/json,.json" @change="readFile" />
+        <input type="file" :disabled="importing" accept="application/json,.json" @change="readFile" />
         <small>文件应包含 list_payload、detail_payloads、account_name。</small>
       </label>
       <label class="sync-field">
         <span>同步令牌</span>
-        <el-input v-model="syncToken" type="password" show-password autocomplete="off" placeholder="仅本次浏览器会话使用" />
+        <el-input v-model="syncToken" :disabled="importing" type="password" show-password autocomplete="off" placeholder="仅本次浏览器会话使用" />
       </label>
       <label class="sync-field">
         <span>账户名称</span>
-        <el-input v-model="accountName" placeholder="天天基金" />
+        <el-input v-model="accountName" :disabled="importing" placeholder="天天基金" />
       </label>
     </div>
 
-    <el-input v-model="rawJson" class="sync-json" type="textarea" :rows="5" spellcheck="false" placeholder="也可以直接粘贴同步包 JSON" />
+    <el-input v-model="rawJson" :disabled="importing" class="sync-json" type="textarea" :rows="5" spellcheck="false" placeholder="也可以直接粘贴同步包 JSON" />
 
     <div class="sync-actions">
-      <el-button :loading="previewing" :disabled="!canSubmit" @click="previewImport">预览变更</el-button>
-      <el-button type="primary" :loading="importing" :disabled="!preview || preview.error_count > 0 || preview.total === 0" @click="confirmImport">确认导入</el-button>
+      <el-button :loading="previewing" :disabled="!canSubmit || importing" @click="previewImport">预览变更</el-button>
+      <el-button type="primary" :loading="importing" :disabled="!canImport" @click="confirmImport">确认导入</el-button>
       <span class="sync-hint">跳过项不会写入，重复流水会显示为更新或跳过。</span>
     </div>
 
@@ -59,7 +59,7 @@
 
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 
 import { importTtSkillTrades, previewTtSkillTrades, type FundTtSkillTradesImport, type FundTtSkillTradesImportResult } from '@/plugins/fund/api';
 
@@ -71,12 +71,32 @@ const preview = ref<FundTtSkillTradesImportResult | null>(null);
 const previewing = ref(false);
 const importing = ref(false);
 const canSubmit = computed(() => rawJson.value.trim().length > 0 && syncToken.value.trim().length > 0);
+const reviewed = ref(false);
+const canImport = computed(() => reviewed.value && !previewing.value && !importing.value &&
+  preview.value?.error_count === 0 && preview.value.create_count + preview.value.update_count > 0);
+let revision = 0;
+let fileRead = 0;
+watch([rawJson, accountName, syncToken], () => {
+  revision++;
+  reviewed.value = false;
+  preview.value = null;
+}, { flush: 'sync' });
 
 async function readFile(event: Event): Promise<void> {
   const file = (event.target as HTMLInputElement).files?.[0];
   if (!file) return;
-  rawJson.value = await file.text();
-  ElMessage.success(`已读取 ${file.name}`);
+  const read = ++fileRead;
+  rawJson.value = '';
+  try {
+    const contents = await file.text();
+    if (read !== fileRead || rawJson.value) return;
+    rawJson.value = contents;
+    ElMessage.success(`已读取 ${file.name}`);
+  } catch {
+    if (read === fileRead) ElMessage.error('文件读取失败，请重新选择。');
+  } finally {
+    if (read === fileRead) (event.target as HTMLInputElement).value = '';
+  }
 }
 
 function parsePayload(): FundTtSkillTradesImport {
@@ -95,25 +115,41 @@ function parsePayload(): FundTtSkillTradesImport {
 function requestOptions() { return { headers: { 'X-HAP-Sync-Token': syncToken.value.trim() } }; }
 
 async function previewImport(): Promise<void> {
+  if (!canSubmit.value || previewing.value || importing.value) return;
+  const requestedRevision = revision;
+  reviewed.value = false;
+  preview.value = null;
   previewing.value = true;
   try {
-    preview.value = await previewTtSkillTrades(parsePayload(), requestOptions());
+    const result = await previewTtSkillTrades(parsePayload(), requestOptions());
+    if (requestedRevision !== revision) return;
+    preview.value = result;
+    reviewed.value = true;
     ElMessage.success('预览完成，请核对新增、更新、跳过和错误明细。');
-  } catch (error) { ElMessage.error(error instanceof Error ? error.message : '流水预览失败'); }
+  } catch (error) { if (requestedRevision === revision) ElMessage.error(error instanceof Error ? error.message : '流水预览失败'); }
   finally { previewing.value = false; }
 }
 
 async function confirmImport(): Promise<void> {
-  if (!preview.value) return;
-  try {
-    await ElMessageBox.confirm(`确认导入 ${preview.value.create_count} 条新增、更新 ${preview.value.update_count} 条流水吗？`, '确认写入 HAP', { confirmButtonText: '确认导入', cancelButtonText: '取消', type: 'warning' });
-  } catch { return; }
+  if (!canImport.value || !preview.value) return;
+  const confirmedRevision = revision;
   importing.value = true;
   try {
+    await ElMessageBox.confirm(`确认导入 ${preview.value.create_count} 条新增、更新 ${preview.value.update_count} 条流水吗？`, '确认写入 HAP', { confirmButtonText: '确认导入', cancelButtonText: '取消', type: 'warning' });
+  } catch {
+    importing.value = false;
+    return;
+  }
+  try {
+    if (revision !== confirmedRevision) return;
+    reviewed.value = false;
     preview.value = await importTtSkillTrades(parsePayload(), requestOptions());
     ElMessage.success('流水导入完成，重复执行不会产生重复记录。');
     emit('imported');
-  } catch (error) { ElMessage.error(error instanceof Error ? error.message : '流水导入失败'); }
+  } catch (error) {
+    preview.value = null;
+    ElMessage.error(error instanceof Error ? error.message : '流水导入失败，请重新预览。');
+  }
   finally { importing.value = false; }
 }
 

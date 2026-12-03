@@ -150,9 +150,13 @@ export const useSystemStore = defineStore('system', {
     error: '',
     backupError: '',
     notificationError: '',
+    notificationRunsError: '',
+    schedulerError: '',
+    runsLoading: false,
   }),
   actions: {
     async fetchHealth(): Promise<void> {
+      if (this.loading) return;
       this.loading = true;
       this.error = '';
       try {
@@ -180,29 +184,37 @@ export const useSystemStore = defineStore('system', {
       this.notificationLoading = true;
       this.notificationError = '';
       try {
-        const [notifications, notificationRuns, infrastructureHealthScheduler] = await Promise.all([
-          getApiData<NotificationStatus>('/system/notifications'),
-          getApiData<NotificationDeliveryRunPage>('/system/notifications/runs?limit=20'),
-          getApiData<InfrastructureHealthScheduler>('/system/infrastructure-health/scheduler'),
+        this.schedulerError = '';
+        await Promise.all([
+          getApiData<NotificationStatus>('/system/notifications').then(value => {
+            this.notifications = value;
+          }, () => {
+            this.notifications = null;
+            this.notificationError = '推送通道读取失败，请刷新重试。';
+          }),
+          this.fetchNotificationRuns(),
+          getApiData<InfrastructureHealthScheduler>('/system/infrastructure-health/scheduler').then(value => {
+            this.infrastructureHealthScheduler = value;
+          }, () => {
+            this.infrastructureHealthScheduler = null;
+            this.schedulerError = '监控计划读取失败，请刷新重试。';
+          }),
         ]);
-        this.notifications = notifications;
-        this.notificationRuns = notificationRuns;
-        this.infrastructureHealthScheduler = infrastructureHealthScheduler;
-      } catch (error) {
-        this.notifications = null;
-        this.notificationRuns = null;
-        this.infrastructureHealthScheduler = null;
-        this.notificationError = error instanceof Error ? error.message : '\u65e0\u6cd5\u8bfb\u53d6\u63a8\u9001\u914d\u7f6e';
       } finally {
         this.notificationLoading = false;
       }
     },
     async fetchNotificationRuns(): Promise<void> {
+      if (this.runsLoading) return;
+      this.runsLoading = true;
+      this.notificationRunsError = '';
       try {
         this.notificationRuns = await getApiData<NotificationDeliveryRunPage>('/system/notifications/runs?limit=20');
       } catch (error) {
         this.notificationRuns = null;
-        this.notificationError = error instanceof Error ? error.message : '\u65e0\u6cd5\u8bfb\u53d6\u63a8\u9001\u8bb0\u5f55';
+        this.notificationRunsError = '推送记录读取失败，请刷新记录重试。';
+      } finally {
+        this.runsLoading = false;
       }
     },
     async sendNotificationTest(payload: NotificationTestPayload): Promise<NotificationTestResult> {

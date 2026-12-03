@@ -101,7 +101,7 @@
               <label for="password">Password</label>
               <div class="login-input-wrap">
                 <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4.5" y="10" width="15" height="11" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-                <input id="password" v-model="password" name="password" :type="passwordVisible ? 'text' : 'password'" autocomplete="current-password" placeholder="Enter your password" required />
+                <input id="password" ref="passwordInput" v-model="password" name="password" :type="passwordVisible ? 'text' : 'password'" autocomplete="current-password" placeholder="Enter your password" required />
                 <button class="login-visibility" type="button" :aria-label="passwordVisible ? 'Hide password' : 'Show password'" :aria-pressed="passwordVisible" @click="passwordVisible = !passwordVisible">
                   <svg v-if="passwordVisible" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="2.5" stroke="currentColor" stroke-width="1.7"/></svg>
                   <svg v-else viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 3 21 21M9.9 6.2A10 10 0 0 1 12 6c6 0 9.5 6 9.5 6a13 13 0 0 1-3.1 3.6M6.5 7.7C4 9.4 2.5 12 2.5 12s3.5 6 9.5 6c1 0 2-.2 2.9-.5M10 10a3 3 0 0 0 4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -128,19 +128,23 @@
 
 <script setup lang="ts">
 import { ref } from 'vue';
+import { isAxiosError } from 'axios';
 import { useRoute, useRouter } from 'vue-router';
 import { postApiData, setCsrfToken } from '@/api/client';
+import { returnPath } from '@/router/returnPath';
 import './login.css';
 
 const route = useRoute();
 const router = useRouter();
 const username = ref('admin');
 const password = ref('');
+const passwordInput = ref<HTMLInputElement | null>(null);
 const passwordVisible = ref(false);
 const error = ref('');
 const busy = ref(false);
 
 async function submit(): Promise<void> {
+  if (busy.value) return;
   busy.value = true;
   error.value = '';
   try {
@@ -148,13 +152,18 @@ async function submit(): Promise<void> {
       '/auth/login', { username: username.value, password: password.value },
     );
     setCsrfToken(session.csrf_token);
-    const requested = route.query.redirect;
-    const destination = typeof requested === 'string' && requested.startsWith('/') && !requested.startsWith('//')
-      ? requested : '/';
-    await router.replace(destination);
-  } catch {
-    error.value = '登录失败，请检查密码后重试。';
-    password.value = '';
+    await router.replace(returnPath(route.query.redirect));
+  } catch (cause) {
+    const status = isAxiosError(cause) ? cause.response?.status : undefined;
+    if (status === 401) {
+      error.value = '用户名或密码不正确，请重新输入。';
+      password.value = '';
+      passwordInput.value?.focus();
+    } else if (status === 429) {
+      error.value = '登录尝试过于频繁，请稍后再试。';
+    } else {
+      error.value = '暂时无法登录，请检查服务或网络后重试。';
+    }
   } finally {
     busy.value = false;
   }

@@ -14,7 +14,6 @@ import {
   fetchDisclaimer,
   fetchDrawCoverage,
   fetchDraws,
-  fetchNumberOmissionDetail,
   fetchOmissionStatistics,
   fetchRandomnessDiagnostics,
   fetchRandomTicketRuns,
@@ -48,7 +47,6 @@ import {
   type LotteryCoverageRequest,
   type LotteryDataStageReport,
   type LotteryDrawCoverage,
-  type LotteryNumberOmissionDetail,
   type LotteryOmissionStatistics,
   type LotteryRandomnessDiagnostics,
   type LotteryRandomTicketAnalysis,
@@ -89,7 +87,6 @@ export const useLotteryStore = defineStore('lottery', {
     randomTicket: null as LotteryRandomTicketAnalysis | null,
     randomTicketOcr: null as LotteryRandomTicketOcrResult | null,
     randomTicketRuns: [] as LotteryRandomTicketRun[],
-    omissionDetail: null as LotteryNumberOmissionDetail | null,
     samePeriod: null as LotterySamePeriodAnalysis | null,
     recommendations: null as LotteryRecommendationAnalysis | null,
     replayContext: null as LotteryReplayContext | null,
@@ -109,6 +106,10 @@ export const useLotteryStore = defineStore('lottery', {
     error: '',
     syncError: '',
   }),
+  getters: {
+    hasRunningBackfill: (state): boolean =>
+      state.syncRuns?.items.some(run => run.sync_type === 'backfill' && run.status === 'running') ?? false,
+  },
   actions: {
     async loadOverview(): Promise<void> {
       this.loading = true;
@@ -182,13 +183,6 @@ export const useLotteryStore = defineStore('lottery', {
     },
     async loadRandomnessDiagnostics(limit = 500, stageCode?: string): Promise<void> {
       this.randomnessDiagnostics = await fetchRandomnessDiagnostics(limit, stageCode);
-    },
-    async loadOmissionDetail(
-      area: 'front' | 'back',
-      number: number,
-      limit = 200,
-    ): Promise<void> {
-      this.omissionDetail = await fetchNumberOmissionDetail(area, number, limit);
     },
     async loadSamePeriod(issueNo?: string, count = 5): Promise<void> {
       this.samePeriod = await fetchSamePeriodAnalysis(issueNo, count);
@@ -290,11 +284,13 @@ export const useLotteryStore = defineStore('lottery', {
     async backtestNumbers(payload: LotteryBacktestRequest): Promise<void> {
       this.backtest = await backtestNumbersRequest(payload);
     },
-    async backfill(payload: LotteryBackfillRequest): Promise<void> {
+    async backfill(payload: LotteryBackfillRequest): Promise<boolean> {
+      let accepted = false;
       this.syncing = true;
       this.syncError = '';
       try {
         this.latestBackfillJob = await startBackfill(payload);
+        accepted = true;
         await Promise.all([
           this.loadDraws(),
           this.loadDrawCoverage(),
@@ -307,8 +303,9 @@ export const useLotteryStore = defineStore('lottery', {
       } catch (error) {
         this.syncError = error instanceof Error ? error.message : 'Failed to backfill lottery draws';
       } finally {
-        this.syncing = this.syncStatus?.running ?? false;
+        this.syncing = false;
       }
+      return accepted;
     },
     async syncNow(): Promise<void> {
       this.syncing = true;

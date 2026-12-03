@@ -18,7 +18,7 @@
           </el-button>
         </div>
         <div class="panel-body">
-          <div class="backup-summary">
+          <div v-if="system.backups" class="backup-summary">
             <div class="backup-summary-item">
               <span>数据库</span>
               <strong>{{ databaseEngine }}</strong>
@@ -37,7 +37,7 @@
             </div>
           </div>
 
-          <details class="explain-box">
+          <details v-if="system.backups" class="explain-box">
             <summary class="explain-title">关于数据库备份</summary>
             <p>
               备份会把当前 SQLite 数据库复制一份到 Docker 的备份卷里，路径是
@@ -53,7 +53,7 @@
             </p>
           </details>
 
-          <div class="settings-status-list" aria-label="备份运行状态">
+          <div v-if="system.backups" class="settings-status-list" aria-label="备份运行状态">
           <div class="scheduler-box">
             <div class="scheduler-status">
               <span class="status-dot" :class="{ online: autoBackupRunning }" aria-hidden="true" />
@@ -133,7 +133,8 @@
             <span v-if="system.backupError" class="error-text">{{ system.backupError }}</span>
           </div>
 
-          <div class="settings-backup-heading">
+          <p v-if="system.backupLoading && !system.backups" role="status">正在读取备份…</p>
+          <div v-if="system.backups" class="settings-backup-heading">
             <h3>可用备份</h3>
             <p>恢复会覆盖当前数据库；请先下载备份核对。执行前仍需输入确认短语。</p>
           </div>
@@ -168,7 +169,7 @@
           </el-table>
 
           <EmptyState
-            v-else
+            v-else-if="system.backups"
             title="还没有数据库备份"
             description="点击“创建当前数据库备份”后，会在 Docker 数据卷中生成一份 SQLite 备份。"
           />
@@ -195,7 +196,8 @@
             <p>{{ system.notifications?.note ?? '推送配置只从后端环境变量读取，页面不会显示密钥。' }}</p>
           </div>
 
-          <div class="notification-scheduler">
+          <p v-if="system.schedulerError" class="error-text" role="status">{{ system.schedulerError }}</p>
+          <div v-if="healthScheduler" class="notification-scheduler">
             <div class="notification-scheduler-header">
               <strong>基础设施异常监控</strong>
               <el-tag size="small" :type="healthSchedulerTagType">
@@ -259,6 +261,7 @@
                   type="primary"
                   :icon="Bell"
                   :loading="system.notificationLoading"
+                  :disabled="!notificationReadyCount || !notificationForm.title.trim() || !notificationForm.message.trim() || !notificationChannelOptions.some(item => item.value === notificationForm.channel)"
                   @click="sendNotificationTest"
                 >
                   发送测试
@@ -288,7 +291,7 @@
                 <strong>最近推送记录</strong>
                 <span>记录最近 {{ notificationRunCount }} 条发送、跳过和失败结果</span>
               </div>
-              <el-button text :icon="Refresh" :loading="system.notificationLoading" @click="reloadNotificationRuns">
+              <el-button text :icon="Refresh" :loading="system.runsLoading" :disabled="system.notificationLoading" @click="reloadNotificationRuns">
                 刷新记录
               </el-button>
             </div>
@@ -333,10 +336,11 @@
               </el-table-column>
             </el-table>
             <EmptyState
-              v-else
+              v-else-if="system.notificationRuns"
               title="暂无推送记录"
               description="发送测试通知或等待同步任务推送后，这里会显示最近记录。"
             />
+            <p v-if="system.notificationRunsError" class="error-text" role="status">{{ system.notificationRunsError }}</p>
           </div>
         </div>
       </div>
@@ -444,7 +448,7 @@ const notificationReadyCount = computed(() => {
 });
 const notificationStatusText = computed(() => {
   if (!system.notifications) {
-    return '待读取';
+    return system.notificationError ? '读取失败' : '待读取';
   }
   if (notificationReadyCount.value === 0) {
     return '无可用通道';
@@ -502,7 +506,7 @@ const healthSchedulerHint = computed(() => {
 });
 const notificationChannelOptions = computed(() => [
   { label: '全部已启用通道', value: 'all' as NotificationChannel },
-  ...notificationChannels.value.map((channel) => ({
+  ...notificationChannels.value.filter(channel => channel.enabled && channel.configured).map((channel) => ({
     label: channel.label,
     value: channel.channel,
   })),
@@ -597,6 +601,8 @@ async function restoreBackup(fileName: string): Promise<void> {
 }
 
 async function sendNotificationTest(): Promise<void> {
+  if (system.notificationLoading) return;
+  notificationResults.value = [];
   try {
     const result = await system.sendNotificationTest(notificationForm.value);
     notificationResults.value = result.results;

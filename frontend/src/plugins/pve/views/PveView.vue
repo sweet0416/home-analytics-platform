@@ -32,13 +32,13 @@
     />
 
     <div class="grid metrics pve-metrics">
-      <MetricCard label="节点" :value="String(nodes.length)" meta="PVE 节点" :delay="60" />
-      <MetricCard label="虚拟机 / 容器" :value="String(guests.length)" meta="QEMU 与 LXC" :delay="110" />
-      <MetricCard label="存储" :value="String(storage.length)" meta="已发现的存储池" :delay="160" />
-      <MetricCard label="近期任务" :value="String(tasks.length)" meta="最近 API 任务" :delay="210" />
+      <MetricCard label="节点" :value="status?.reachable && !resourceErrors.nodes ? String(nodes.length) : '—'" meta="PVE 节点" :delay="60" />
+      <MetricCard label="虚拟机 / 容器" :value="status?.reachable && !resourceErrors.guests ? String(guests.length) : '—'" meta="QEMU 与 LXC" :delay="110" />
+      <MetricCard label="存储" :value="status?.reachable && !resourceErrors.storage ? String(storage.length) : '—'" meta="已发现的存储池" :delay="160" />
+      <MetricCard label="近期任务" :value="status?.reachable && !resourceErrors.tasks ? String(tasks.length) : '—'" meta="最近 API 任务" :delay="210" />
     </div>
 
-    <div v-if="!configured" class="panel setup-panel">
+    <div v-if="status && !status.configured" class="panel setup-panel">
       <div class="panel-header">
         <div>
           <h2 class="panel-title">等待配置只读连接</h2>
@@ -53,7 +53,7 @@
       </div>
     </div>
 
-    <div v-else class="pve-grid">
+    <div v-else-if="status?.reachable" class="pve-grid">
       <section class="panel resource-panel">
         <div class="panel-header">
           <div>
@@ -75,7 +75,7 @@
               <span>{{ uptime(node.uptime) }}</span>
             </div>
           </div>
-          <div v-if="!nodes.length" class="empty-inline">暂无节点数据</div>
+          <div v-if="!nodes.length" class="empty-inline">{{ resourceErrors.nodes ? '节点读取失败' : '暂无节点数据' }}</div>
         </div>
       </section>
 
@@ -100,7 +100,7 @@
               <span>{{ memory(guest.mem, guest.maxmem) }}</span>
             </div>
           </div>
-          <div v-if="!guests.length" class="empty-inline">暂无虚拟机或容器数据</div>
+          <div v-if="!guests.length" class="empty-inline">{{ resourceErrors.guests ? '虚拟机或容器读取失败' : '暂无虚拟机或容器数据' }}</div>
         </div>
       </section>
 
@@ -121,7 +121,7 @@
             <div class="usage-track"><span :style="{ width: `${usage(item.used, item.total)}%` }"></span></div>
             <small>{{ bytes(item.used) }} / {{ bytes(item.total) }} · {{ text(item.type, 'storage') }}</small>
           </div>
-          <div v-if="!storage.length" class="empty-inline">暂无存储数据</div>
+          <div v-if="!storage.length" class="empty-inline">{{ resourceErrors.storage ? '存储读取失败' : '暂无存储数据' }}</div>
         </div>
       </section>
 
@@ -151,7 +151,7 @@
             </el-tooltip>
           </div>
           <div v-if="tasks.length && !visibleTasks.length" class="empty-inline">当前筛选条件下暂无任务</div>
-          <div v-if="!tasks.length" class="empty-inline">暂无任务数据</div>
+          <div v-if="!tasks.length" class="empty-inline">{{ resourceErrors.tasks ? '任务读取失败' : '暂无任务数据' }}</div>
         </div>
       </section>
     </div>
@@ -184,19 +184,20 @@ const refreshedAt = ref<Date | null>(null);
 type ResourceKey = 'nodes' | 'guests' | 'storage' | 'tasks';
 const resourceErrors = reactive<Record<ResourceKey, string>>({ nodes: '', guests: '', storage: '', tasks: '' });
 
-const configured = computed(() => Boolean(status.value?.configured));
 const connectionClass = computed(() => {
   if (!status.value?.configured) return 'is-muted';
   if (hasResourceError.value) return 'is-warning';
   return status.value.reachable ? 'is-online' : 'is-warning';
 });
 const connectionTitle = computed(() => {
-  if (!status.value?.configured) return 'PVE 只读监控尚未配置';
+  if (!status.value) return loading.value ? '正在读取 PVE 状态' : 'PVE 状态读取失败';
+  if (!status.value.configured) return 'PVE 只读监控尚未配置';
   if (hasResourceError.value) return 'PVE API 已连接，资源读取异常';
   return status.value.reachable ? 'PVE API 连接正常' : 'PVE API 暂时不可达';
 });
 const connectionMessage = computed(() => {
-  if (!status.value?.configured) return '配置只读 Token 后，HAP 才会读取节点和虚拟机状态。';
+  if (!status.value) return loading.value ? '' : '可点击「刷新状态」重试。';
+  if (!status.value.configured) return '配置只读 Token 后，HAP 才会读取节点和虚拟机状态。';
   if (hasResourceError.value) return '版本接口正常，但部分资源接口返回错误，请检查 Token Secret 和 PVEAuditor 权限。';
   return status.value.reachable ? '数据来自 Proxmox VE API，只读模式已启用。' : status.value.error ?? '请检查 PVE 地址、证书和 Token。';
 });
@@ -242,11 +243,15 @@ async function loadAll(): Promise<void> {
     results.forEach((result, index) => {
       const key = keys[index];
       if (result.status === 'fulfilled') setters[index](result.value.data);
-      else resourceErrors[key] = result.reason instanceof Error ? result.reason.message : '接口读取失败';
+      else {
+        setters[index]([]);
+        resourceErrors[key] = result.reason instanceof Error ? result.reason.message : '接口读取失败';
+      }
     });
     if (hasResourceError.value) errorMessage.value = 'PVE 已连接，但部分资源接口读取失败；页面将保留能够正常返回的数据。';
     refreshedAt.value = new Date();
   } catch (error) {
+    status.value = null;
     errorMessage.value = error instanceof Error ? error.message : 'PVE 数据加载失败，请稍后重试。';
   } finally {
     loading.value = false;

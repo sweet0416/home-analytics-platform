@@ -10,24 +10,26 @@
         <span>{{ statusText }}</span>
       </span>
       <span class="topbar-divider" aria-hidden="true" />
-      <el-button text size="small" class="topbar-logout" @click="logout">退出</el-button>
+      <el-button text size="small" class="topbar-logout" :loading="loggingOut" @click="logout">退出</el-button>
     </div>
   </header>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from 'vue';
+import { computed, onMounted, ref } from 'vue';
+import { isAxiosError } from 'axios';
 import { ElMessage } from 'element-plus';
-import { useRoute, useRouter } from 'vue-router';
+import { useRoute } from 'vue-router';
 
 import { postApiData, setCsrfToken } from '@/api/client';
 import { useSystemStore } from '@/stores/system';
 
 const system = useSystemStore();
 const route = useRoute();
-const router = useRouter();
+const loggingOut = ref(false);
 const statusText = computed(() => system.health?.status === 'ok' ? 'System online' : system.health?.status || system.error ? 'System unavailable' : 'Checking system');
 const pageTitle = computed(() => {
+  if (route.name === 'not-found') return '找不到这个页面';
   if (route.path === '/') return 'Overview';
   if (route.path.startsWith('/fund')) return 'Fund';
   if (route.path.startsWith('/lottery')) return 'Lottery';
@@ -39,13 +41,19 @@ const pageTitle = computed(() => {
 });
 
 async function logout(): Promise<void> {
+  if (loggingOut.value) return;
+  loggingOut.value = true;
   try {
     await postApiData<{ logged_out: boolean }, Record<string, never>>('/auth/logout', {});
-    setCsrfToken('');
-    await router.replace('/login');
-  } catch {
-    ElMessage.error('退出失败，请重试。');
+  } catch (error) {
+    if (!isAxiosError(error) || error.response?.status !== 401) {
+      loggingOut.value = false;
+      ElMessage.error('退出失败，请重试。');
+      return;
+    }
   }
+  setCsrfToken('');
+  window.location.replace('/login');
 }
 
 onMounted(() => {
