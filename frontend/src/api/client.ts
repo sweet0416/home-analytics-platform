@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { isSessionRejection } from './sessionRejection';
 
 export interface ApiResponse<T> {
   success: boolean;
@@ -26,11 +27,11 @@ apiClient.interceptors.request.use((config) => {
   return config;
 });
 
-apiClient.interceptors.response.use(undefined, (error) => {
-  if (error.response?.status === 401 && !error.config?.url?.startsWith('/auth/')) {
+apiClient.interceptors.response.use(undefined, async (error) => {
+  if (!error.config?.url?.startsWith('/auth/') && await isSessionRejection(error.response?.status, error.response?.data)) {
     setCsrfToken('');
     if (window.location.pathname !== '/login') {
-      window.location.assign(`/login?redirect=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+      window.location.replace(`/login?redirect=${encodeURIComponent(window.location.pathname + window.location.search + window.location.hash)}`);
     }
   }
   return Promise.reject(error);
@@ -61,15 +62,7 @@ export async function deleteApiData<T>(url: string): Promise<T> {
 }
 
 export async function downloadApiFile(url: string, filename: string): Promise<void> {
-  let blob: Blob;
-  try {
-    const response = await apiClient.get<Blob>(url.replace(/^\/api\/v1/, ''), { responseType: 'blob' });
-    blob = response.data;
-  } catch (error) {
-    if (axios.isAxiosError(error) && error.response?.status === 401) return;
-    throw error;
-  }
-
+  const { data: blob } = await apiClient.get<Blob>(url.replace(/^\/api\/v1/, ''), { responseType: 'blob' });
   const objectUrl = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = objectUrl;

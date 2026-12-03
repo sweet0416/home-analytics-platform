@@ -236,6 +236,7 @@ import LotteryBall from '@/plugins/lottery/components/LotteryBall.vue';
 import { calculateNextDltDraw, drawScheduleLabel, formatDrawTime, formatCountdown } from '@/plugins/lottery/drawSchedule';
 import { lotterySyncSourceLabel } from '@/plugins/lottery/sourceLabels';
 import { useLotteryStore } from '@/plugins/lottery/store';
+import { useBackfillPolling } from '@/plugins/lottery/useBackfillPolling';
 
 const lottery = useLotteryStore();
 const now = ref(new Date());
@@ -245,7 +246,9 @@ const backfillPageCount = ref(5);
 const backfillPageSize = ref(100);
 const backfillForce = ref(false);
 let countdownTimer: number | undefined;
-let backfillPollTimer: number | undefined;
+const startBackfillPolling = useBackfillPolling(refreshBackfillProgress, () => {
+  lottery.syncError = '回填进度读取失败，请刷新页面重试。';
+});
 
 const InfoBlock = defineComponent({
   name: 'InfoBlock',
@@ -515,7 +518,9 @@ async function loadWorkbench(): Promise<void> {
 }
 
 onMounted(() => {
-  void loadWorkbench();
+  void loadWorkbench().then(() => {
+    if (lottery.syncRuns?.items.some(run => run.sync_type === 'backfill' && run.status === 'running')) startBackfillPolling();
+  });
   countdownTimer = window.setInterval(() => {
     now.value = new Date();
   }, 1000);
@@ -525,34 +530,18 @@ onBeforeUnmount(() => {
   if (countdownTimer !== undefined) {
     window.clearInterval(countdownTimer);
   }
-  stopBackfillPolling();
 });
 
-function startBackfillPolling(): void {
-  stopBackfillPolling();
-  backfillPollTimer = window.setInterval(() => {
-    void refreshBackfillProgress();
-  }, 3000);
-  void refreshBackfillProgress();
-}
-
-function stopBackfillPolling(): void {
-  if (backfillPollTimer !== undefined) {
-    window.clearInterval(backfillPollTimer);
-    backfillPollTimer = undefined;
-  }
-}
-
-async function refreshBackfillProgress(): Promise<void> {
+async function refreshBackfillProgress(): Promise<boolean> {
   await Promise.all([lottery.loadSyncState(), lottery.loadDraws(), lottery.loadDrawCoverage()]);
   const runningBackfill = lottery.syncRuns?.items.some(
     (run) => run.sync_type === 'backfill' && run.status === 'running',
   );
   lottery.syncing = Boolean(runningBackfill);
   if (!runningBackfill) {
-    stopBackfillPolling();
     await lottery.loadStatistics();
   }
+  return Boolean(runningBackfill);
 }
 </script>
 

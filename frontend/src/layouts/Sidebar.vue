@@ -11,11 +11,11 @@
         :to="item.path"
         class="nav-item"
         :class="{ 'is-active': isActiveNavItem(item.path) }"
-        :aria-label="item.label"
+        :aria-label="item.planned ? item.label + '（预留）' : item.label"
         :aria-current="isActiveNavItem(item.path) ? 'page' : undefined"
       >
         <component :is="item.icon" class="nav-icon" aria-hidden="true" />
-        <span>{{ item.label }}</span>
+        <span>{{ item.label }}<small v-if="item.planned" class="nav-planned">预留</small></span>
       </RouterLink>
     </nav>
     <span class="nav-scroll-hint" aria-hidden="true">Swipe to explore →</span>
@@ -35,11 +35,11 @@ const navItems = [
   { path: '/', label: 'Dashboard', icon: DataBoard },
   { path: '/lottery/dlt', label: 'Lottery', icon: DataAnalysis },
   { path: '/fund', label: 'Fund', icon: Coin },
-  { path: '/stocks', label: 'Stocks', icon: TrendCharts },
+  { path: '/stocks', label: 'Stocks', icon: TrendCharts, planned: true },
   { path: '/docker', label: 'Docker', icon: Box },
   { path: '/pve', label: 'PVE', icon: Monitor },
-  { path: '/ai-lab', label: 'AI Lab', icon: MagicStick },
-  { path: '/automation', label: 'Automation', icon: Operation },
+  { path: '/ai-lab', label: 'AI Lab', icon: MagicStick, planned: true },
+  { path: '/automation', label: 'Automation', icon: Operation, planned: true },
   { path: '/reports', label: 'Reports', icon: Document },
   { path: '/settings', label: 'Settings', icon: Setting },
 ];
@@ -47,7 +47,8 @@ const navItems = [
 const route = useRoute();
 const navList = ref<HTMLElement | null>(null);
 const isActiveNavItem = (path: string): boolean =>
-  path === '/' ? route.path === '/' : route.path.startsWith(path);
+  route.name !== 'not-found' &&
+  (route.path === path || (path !== '/' && route.path.startsWith(path + '/')));
 
 watch(() => route.path, async () => {
   await nextTick();
@@ -58,3 +59,11 @@ watch(() => route.path, async () => {
   }
 }, { immediate: true });
 </script>
+
+<style scoped>
+.nav-planned {
+  margin-inline-start: 0.45em;
+  font-size: 0.75em;
+  font-weight: normal;
+}
+</style>

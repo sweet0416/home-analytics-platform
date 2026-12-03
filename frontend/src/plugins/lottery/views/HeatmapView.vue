@@ -18,6 +18,7 @@
     </section>
 
     <DltModuleNav />
+    <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" />
 
     <div class="grid metrics heatmap-metrics">
       <MetricCard label="样本期数" :value="sampleSize" :meta="sampleMeta" />
@@ -59,9 +60,9 @@
           <div class="detail-heading">
             <span>联动详情</span>
             <LotteryBall
-              v-if="lottery.omissionDetail"
-              :area="lottery.omissionDetail.area"
-              :value="lottery.omissionDetail.number"
+              v-if="omissionDetail"
+              :area="omissionDetail.area"
+              :value="omissionDetail.number"
             />
           </div>
           <div v-if="selectedCell" class="detail-stats">
@@ -75,18 +76,19 @@
             </div>
             <div>
               <span>最大遗漏</span>
-              <strong>{{ lottery.omissionDetail?.max_missing ?? '--' }}</strong>
+              <strong>{{ omissionDetail?.max_missing ?? '--' }}</strong>
             </div>
             <div>
               <span>平均遗漏</span>
-              <strong>{{ lottery.omissionDetail?.average_missing ?? '--' }}</strong>
+              <strong>{{ omissionDetail?.average_missing ?? '--' }}</strong>
             </div>
           </div>
+          <p v-if="detailStatus" role="status">{{ detailStatus }}</p>
           <div ref="detailChartRef" class="detail-chart" />
-          <div v-if="lottery.omissionDetail" class="hit-list">
+          <div v-if="omissionDetail" class="hit-list">
             <h3>最近命中</h3>
             <div
-              v-for="item in lottery.omissionDetail.hit_issues.slice(0, 6)"
+              v-for="item in omissionDetail.hit_issues.slice(0, 6)"
               :key="item.issue_no"
               class="hit-row"
             >
@@ -110,6 +112,7 @@ import { chartTheme } from '@/charts/useChartTheme';
 import MetricCard from '@/components/metric/MetricCard.vue';
 import DltModuleNav from '@/plugins/lottery/components/DltModuleNav.vue';
 import LotteryBall from '@/plugins/lottery/components/LotteryBall.vue';
+import { useOmissionDetail } from '@/plugins/lottery/useOmissionDetail';
 import { useLotteryStore } from '@/plugins/lottery/store';
 
 type BallArea = 'front' | 'back';
@@ -127,6 +130,8 @@ interface HeatmapCell {
 }
 
 const lottery = useLotteryStore();
+const { omissionDetail, detailStatus, loadDetail, clearDetail } = useOmissionDetail();
+const loadError = ref('');
 const selectedArea = ref<BallArea>('front');
 const selectedMetric = ref<HeatMetric>('temperature');
 const selectedCell = ref<HeatmapCell | null>(null);
@@ -222,16 +227,25 @@ const heatmapCells = computed(() => {
 });
 
 async function reloadHeatmap(): Promise<void> {
+  const selectionAtStart = selectedCell.value;
+  loadError.value = '';
   heatmapLoading.value = true;
   try {
     await Promise.all([lottery.loadStatistics(), lottery.loadOmissionStatistics()]);
-    await selectDefaultCell();
+    if (selectedCell.value === selectionAtStart) {
+      const cell = heatmapCells.value.find(item => isActiveCell(item)) ?? heatmapCells.value[0];
+      if (cell) await selectCell(cell);
+      else { selectedCell.value = null; clearDetail(); }
+    }
+  } catch {
+    loadError.value = '数据刷新失败，请点击刷新重试。';
   } finally {
     heatmapLoading.value = false;
   }
 }
 
 async function handleAreaChange(): Promise<void> {
+  clearDetail();
   selectedCell.value = null;
   await selectDefaultCell();
 }
@@ -243,9 +257,7 @@ async function selectDefaultCell(): Promise<void> {
 
 async function selectCell(cell: HeatmapCell): Promise<void> {
   selectedCell.value = cell;
-  await lottery.loadOmissionDetail(cell.area, cell.number);
-  await nextTick();
-  renderDetailChart();
+  await loadDetail(cell.area, cell.number);
 }
 
 function isActiveCell(cell: HeatmapCell): boolean {
@@ -253,8 +265,12 @@ function isActiveCell(cell: HeatmapCell): boolean {
 }
 
 function renderDetailChart(): void {
-  const detail = lottery.omissionDetail;
-  if (!detailChartRef.value || !detail) return;
+  const detail = omissionDetail.value;
+  if (!detail) {
+    detailChart?.clear();
+    return;
+  }
+  if (!detailChartRef.value) return;
   detailChart ??= echarts.init(detailChartRef.value);
   const option: EChartsOption = {
     ...chartTheme,
@@ -297,7 +313,7 @@ onMounted(() => {
 });
 
 watch(
-  () => [lottery.omissionDetail, selectedMetric.value],
+  () => [omissionDetail.value, selectedMetric.value],
   () => {
     void nextTick(() => renderDetailChart());
   },

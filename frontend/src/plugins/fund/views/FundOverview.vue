@@ -464,6 +464,7 @@
 </template>
 
 <script setup lang="ts">
+import { localCalendarDate } from '@/plugins/fund/calendarDate';
 import { Download, Refresh, SortDown, SortUp } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { computed, onMounted, ref } from 'vue';
@@ -601,7 +602,7 @@ const navForm = ref<FundNavRecordCreate>({
   fund_code: '',
   fund_name: '',
   fund_type: 'ETF',
-  nav_date: new Date().toISOString().slice(0, 10),
+  nav_date: localCalendarDate(),
   unit_nav: 0,
   accumulated_nav: null,
   source: 'manual',
@@ -814,7 +815,7 @@ function resetNavForm(): void {
     fund_code: '',
     fund_name: '',
     fund_type: 'ETF',
-    nav_date: new Date().toISOString().slice(0, 10),
+    nav_date: localCalendarDate(),
     unit_nav: 0,
     accumulated_nav: null,
     source: 'manual',

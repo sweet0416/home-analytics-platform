@@ -14,7 +14,6 @@ import {
   fetchDisclaimer,
   fetchDrawCoverage,
   fetchDraws,
-  fetchNumberOmissionDetail,
   fetchOmissionStatistics,
   fetchRandomnessDiagnostics,
   fetchRandomTicketRuns,
@@ -48,7 +47,6 @@ import {
   type LotteryCoverageRequest,
   type LotteryDataStageReport,
   type LotteryDrawCoverage,
-  type LotteryNumberOmissionDetail,
   type LotteryOmissionStatistics,
   type LotteryRandomnessDiagnostics,
   type LotteryRandomTicketAnalysis,
@@ -89,7 +87,6 @@ export const useLotteryStore = defineStore('lottery', {
     randomTicket: null as LotteryRandomTicketAnalysis | null,
     randomTicketOcr: null as LotteryRandomTicketOcrResult | null,
     randomTicketRuns: [] as LotteryRandomTicketRun[],
-    omissionDetail: null as LotteryNumberOmissionDetail | null,
     samePeriod: null as LotterySamePeriodAnalysis | null,
     recommendations: null as LotteryRecommendationAnalysis | null,
     replayContext: null as LotteryReplayContext | null,
@@ -182,13 +179,6 @@ export const useLotteryStore = defineStore('lottery', {
     },
     async loadRandomnessDiagnostics(limit = 500, stageCode?: string): Promise<void> {
       this.randomnessDiagnostics = await fetchRandomnessDiagnostics(limit, stageCode);
-    },
-    async loadOmissionDetail(
-      area: 'front' | 'back',
-      number: number,
-      limit = 200,
-    ): Promise<void> {
-      this.omissionDetail = await fetchNumberOmissionDetail(area, number, limit);
     },
     async loadSamePeriod(issueNo?: string, count = 5): Promise<void> {
       this.samePeriod = await fetchSamePeriodAnalysis(issueNo, count);

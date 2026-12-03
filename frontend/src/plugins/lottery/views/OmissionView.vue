@@ -17,6 +17,7 @@
     </section>
 
     <DltModuleNav />
+    <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" />
 
     <div class="grid metrics omission-metrics">
       <MetricCard label="样本期数" :value="sampleSize" :meta="sampleMeta" />
@@ -36,6 +37,7 @@
             v-if="activeRows.length"
             :data="activeRows"
             class="omission-table"
+            :current-row-key="selectedNumber ?? undefined"
             highlight-current-row
             row-key="number"
             @row-click="selectNumber"
@@ -66,34 +68,35 @@
           <div class="detail-heading">
             <span>当前号码</span>
             <LotteryBall
-              v-if="lottery.omissionDetail"
-              :area="lottery.omissionDetail.area"
-              :value="lottery.omissionDetail.number"
+              v-if="omissionDetail"
+              :area="omissionDetail.area"
+              :value="omissionDetail.number"
             />
           </div>
-          <div v-if="lottery.omissionDetail" class="detail-stats">
+          <div v-if="omissionDetail" class="detail-stats">
             <div>
               <span>当前遗漏</span>
-              <strong>{{ lottery.omissionDetail.current_missing }}</strong>
+              <strong>{{ omissionDetail.current_missing }}</strong>
             </div>
             <div>
               <span>最大遗漏</span>
-              <strong>{{ lottery.omissionDetail.max_missing }}</strong>
+              <strong>{{ omissionDetail.max_missing }}</strong>
             </div>
             <div>
               <span>平均遗漏</span>
-              <strong>{{ lottery.omissionDetail.average_missing }}</strong>
+              <strong>{{ omissionDetail.average_missing }}</strong>
             </div>
             <div>
               <span>出现次数</span>
-              <strong>{{ lottery.omissionDetail.appearances }}</strong>
+              <strong>{{ omissionDetail.appearances }}</strong>
             </div>
           </div>
+          <p v-if="detailStatus" role="status">{{ detailStatus }}</p>
           <div ref="detailChartRef" class="detail-chart" />
-          <div v-if="lottery.omissionDetail" class="hit-list">
+          <div v-if="omissionDetail" class="hit-list">
             <h3>最近命中</h3>
             <div
-              v-for="item in lottery.omissionDetail.hit_issues.slice(0, 8)"
+              v-for="item in omissionDetail.hit_issues.slice(0, 8)"
               :key="item.issue_no"
               class="hit-row"
             >
@@ -119,11 +122,15 @@ import MetricCard from '@/components/metric/MetricCard.vue';
 import DltModuleNav from '@/plugins/lottery/components/DltModuleNav.vue';
 import LotteryBall from '@/plugins/lottery/components/LotteryBall.vue';
 import type { LotteryNumberOmission } from '@/plugins/lottery/api';
+import { useOmissionDetail } from '@/plugins/lottery/useOmissionDetail';
 import { useLotteryStore } from '@/plugins/lottery/store';
 
 type BallArea = 'front' | 'back';
 
 const lottery = useLotteryStore();
+const { omissionDetail, detailStatus, loadDetail, clearDetail } = useOmissionDetail();
+const selectedNumber = ref<number | null>(null);
+const loadError = ref('');
 const selectedArea = ref<BallArea>('front');
 const detailChartRef = ref<HTMLDivElement | null>(null);
 const omissionLoading = ref(false);
@@ -160,16 +167,27 @@ const topMaxMeta = computed(() =>
 );
 
 async function reloadOmissions(): Promise<void> {
+  const selectionAtStart = selectedNumber.value;
+  const areaAtStart = selectedArea.value;
+  loadError.value = '';
   omissionLoading.value = true;
   try {
     await lottery.loadOmissionStatistics();
-    await selectDefaultNumber();
+    if (selectedArea.value === areaAtStart && selectedNumber.value === selectionAtStart) {
+      const row = activeRows.value.find(item => item.number === selectedNumber.value) ?? activeRows.value[0];
+      if (row) await selectNumber(row);
+      else { selectedNumber.value = null; clearDetail(); }
+    }
+  } catch {
+    loadError.value = '数据刷新失败，请点击刷新重试。';
   } finally {
     omissionLoading.value = false;
   }
 }
 
 async function handleAreaChange(): Promise<void> {
+  clearDetail();
+  selectedNumber.value = null;
   await selectDefaultNumber();
 }
 
@@ -180,14 +198,17 @@ async function selectDefaultNumber(): Promise<void> {
 }
 
 async function selectNumber(row: LotteryNumberOmission): Promise<void> {
-  await lottery.loadOmissionDetail(row.area, row.number);
-  await nextTick();
-  renderDetailChart();
+  selectedNumber.value = row.number;
+  await loadDetail(row.area, row.number);
 }
 
 function renderDetailChart(): void {
-  const detail = lottery.omissionDetail;
-  if (!detailChartRef.value || !detail) return;
+  const detail = omissionDetail.value;
+  if (!detail) {
+    detailChart?.clear();
+    return;
+  }
+  if (!detailChartRef.value) return;
   detailChart ??= echarts.init(detailChartRef.value);
   const option: EChartsOption = {
     ...chartTheme,
@@ -236,7 +257,7 @@ onMounted(() => {
 });
 
 watch(
-  () => lottery.omissionDetail,
+  () => omissionDetail.value,
   () => {
     void nextTick(() => renderDetailChart());
   },

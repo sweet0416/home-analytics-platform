@@ -251,6 +251,7 @@
 </template>
 
 <script setup lang="ts">
+import { localCalendarDate } from '@/plugins/fund/calendarDate';
 import { Delete, Download, Refresh, Search } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { computed, onMounted, ref, watch } from 'vue';
@@ -335,7 +336,7 @@ function buildDefaultForm(): FundTransactionCreate {
     fund_type: 'ETF',
     account_name: '默认账户',
     transaction_type: 'buy',
-    trade_date: new Date().toISOString().slice(0, 10),
+    trade_date: localCalendarDate(),
     shares: null,
     unit_price: null,
     amount: null,

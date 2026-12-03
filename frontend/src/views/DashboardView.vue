@@ -23,7 +23,7 @@
 
     <div class="home-section-heading">
       <h2>At a glance</h2>
-      <span>Live from your configured services</span>
+      <el-button plain size="small" :loading="refreshing" @click="refresh">Refresh</el-button>
     </div>
     <section class="home-metrics" aria-label="Current metrics">
       <article class="home-metric">
@@ -78,23 +78,23 @@ import { ArrowRight, Coin, DataAnalysis, Document, Setting } from '@element-plus
 import { computed, onMounted, ref } from 'vue';
 
 import { fetchInfrastructureHealth, type InfrastructureHealth } from '@/api/system';
-import { useLotteryStore } from '@/plugins/lottery/store';
+import { fetchDraws, fetchSyncStatus, type DrawPage, type LotterySyncStatus } from '@/plugins/lottery/api';
 import { useSystemStore } from '@/stores/system';
 
 const system = useSystemStore();
-const lottery = useLotteryStore();
+const draws = ref<DrawPage | null>(null);
+const drawSync = ref<LotterySyncStatus | null>(null);
+const refreshing = ref(false);
 const infrastructureHealth = ref<InfrastructureHealth | null>(null);
 const infrastructureLoading = ref(true);
 const infrastructureError = ref(false);
 const dockerStatus = computed(() => infrastructureHealth.value?.docker ?? null);
 const pveStatus = computed(() => infrastructureHealth.value?.pve ?? null);
-const latestIssue = computed(() => lottery.error ? 'Unavailable' : lottery.loading ? 'Loading' : lottery.draws?.items[0]?.issue_no ?? '—');
-const drawDetail = computed(() => lottery.error ? 'Could not load draw data' : lottery.draws ? `${lottery.draws.pagination.total} draws on record` : 'Waiting for lottery data');
+const latestIssue = computed(() => draws.value?.items[0]?.issue_no ?? (draws.value ? '—' : refreshing.value ? 'Loading' : 'Unavailable'));
+const drawDetail = computed(() => draws.value ? `${draws.value.pagination.total} draws on record` : refreshing.value ? 'Loading draw data' : 'Could not load draw data');
 const syncStatus = computed(() => {
-  if (lottery.error) return 'Unavailable';
-  if (lottery.loading) return 'Loading';
-  if (!lottery.syncStatus) return 'Status unavailable';
-  const status = lottery.latestSyncRun?.status;
+  if (!drawSync.value) return refreshing.value ? 'Loading' : 'Unavailable';
+  const status = drawSync.value.latest_run?.status;
   if (!status) return 'No run yet';
   const labels: Record<string, string> = {
     running: 'Running', success: 'Up to date', partial_success: 'Partial', failed: 'Failed',
@@ -122,12 +122,27 @@ const infraAlertDescription = computed(() =>
   `${dockerStatus.value?.problematic ? 'Docker covers every host container, including stopped. ' : ''}${infraAlerts.value.join('；')}`,
 );
 
-onMounted(() => {
-  void system.fetchHealth();
-  void lottery.loadOverview();
-  void fetchInfrastructureHealth()
-    .then((value) => { infrastructureHealth.value = value; })
-    .catch(() => { infrastructureError.value = true; })
-    .finally(() => { infrastructureLoading.value = false; });
-});
+async function refresh(): Promise<void> {
+  if (refreshing.value) return;
+  refreshing.value = true;
+  infrastructureLoading.value = true;
+  try {
+    await Promise.all([
+      system.fetchHealth(),
+      fetchDraws(1, 1).then(value => { draws.value = value; }, () => { draws.value = null; }),
+      fetchSyncStatus().then(value => { drawSync.value = value; }, () => { drawSync.value = null; }),
+      fetchInfrastructureHealth().then(value => {
+        infrastructureHealth.value = value;
+        infrastructureError.value = false;
+      }, () => {
+        infrastructureHealth.value = null;
+        infrastructureError.value = true;
+      }).finally(() => { infrastructureLoading.value = false; }),
+    ]);
+  } finally {
+    refreshing.value = false;
+  }
+}
+
+onMounted(refresh);
 </script>

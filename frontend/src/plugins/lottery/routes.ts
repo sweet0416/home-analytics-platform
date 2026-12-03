@@ -1,113 +1,94 @@
 import type { RouteRecordRaw } from 'vue-router';
 
-import BacktestView from './views/BacktestView.vue';
-import CoOccurrenceView from './views/CoOccurrenceView.vue';
-import CombinationCoverageView from './views/CombinationCoverageView.vue';
-import DataHealthView from './views/DataHealthView.vue';
-import DantuoView from './views/DantuoView.vue';
-import DecayAnalysisView from './views/DecayAnalysisView.vue';
-import DrawHistory from './views/DrawHistory.vue';
-import HeatmapView from './views/HeatmapView.vue';
-import LotteryOverview from './views/LotteryOverview.vue';
-import OmissionView from './views/OmissionView.vue';
-import RecommendationView from './views/RecommendationView.vue';
-import RandomTicketView from './views/RandomTicketView.vue';
-import RandomnessView from './views/RandomnessView.vue';
-import ReplayView from './views/ReplayView.vue';
-import SamePeriodView from './views/SamePeriodView.vue';
-import SensitivityView from './views/SensitivityView.vue';
-import SimulationView from './views/SimulationView.vue';
-import StatisticsView from './views/StatisticsView.vue';
-
 export const lotteryRoutes: RouteRecordRaw[] = [
   {
     path: 'lottery/dlt',
     name: 'lottery-dlt-overview',
-    component: LotteryOverview,
+    component: () => import('./views/LotteryOverview.vue'),
   },
   {
     path: 'lottery/dlt/draws',
     name: 'lottery-dlt-draws',
-    component: DrawHistory,
+    component: () => import('./views/DrawHistory.vue'),
   },
   {
     path: 'lottery/dlt/statistics',
     name: 'lottery-dlt-statistics',
-    component: StatisticsView,
+    component: () => import('./views/StatisticsView.vue'),
   },
   {
     path: 'lottery/dlt/omissions',
     name: 'lottery-dlt-omissions',
-    component: OmissionView,
+    component: () => import('./views/OmissionView.vue'),
   },
   {
     path: 'lottery/dlt/heatmap',
     name: 'lottery-dlt-heatmap',
-    component: HeatmapView,
+    component: () => import('./views/HeatmapView.vue'),
   },
   {
     path: 'lottery/dlt/same-period',
     name: 'lottery-dlt-same-period',
-    component: SamePeriodView,
+    component: () => import('./views/SamePeriodView.vue'),
   },
   {
     path: 'lottery/dlt/co-occurrence',
     name: 'lottery-dlt-co-occurrence',
-    component: CoOccurrenceView,
+    component: () => import('./views/CoOccurrenceView.vue'),
   },
   {
     path: 'lottery/dlt/decay',
     name: 'lottery-dlt-decay',
-    component: DecayAnalysisView,
+    component: () => import('./views/DecayAnalysisView.vue'),
   },
   {
     path: 'lottery/dlt/recommendations',
     name: 'lottery-dlt-recommendations',
-    component: RecommendationView,
+    component: () => import('./views/RecommendationView.vue'),
   },
   {
     path: 'lottery/dlt/random-ticket',
     name: 'lottery-dlt-random-ticket',
-    component: RandomTicketView,
+    component: () => import('./views/RandomTicketView.vue'),
   },
   {
     path: 'lottery/dlt/simulation',
     name: 'lottery-dlt-simulation',
-    component: SimulationView,
+    component: () => import('./views/SimulationView.vue'),
   },
   {
     path: 'lottery/dlt/coverage',
     name: 'lottery-dlt-coverage',
-    component: CombinationCoverageView,
+    component: () => import('./views/CombinationCoverageView.vue'),
   },
   {
     path: 'lottery/dlt/dantuo',
     name: 'lottery-dlt-dantuo',
-    component: DantuoView,
+    component: () => import('./views/DantuoView.vue'),
   },
   {
     path: 'lottery/dlt/backtest',
     name: 'lottery-dlt-backtest',
-    component: BacktestView,
+    component: () => import('./views/BacktestView.vue'),
   },
   {
     path: 'lottery/dlt/replay',
     name: 'lottery-dlt-replay',
-    component: ReplayView,
+    component: () => import('./views/ReplayView.vue'),
   },
   {
     path: 'lottery/dlt/sensitivity',
     name: 'lottery-dlt-sensitivity',
-    component: SensitivityView,
+    component: () => import('./views/SensitivityView.vue'),
   },
   {
     path: 'lottery/dlt/randomness',
     name: 'lottery-dlt-randomness',
-    component: RandomnessView,
+    component: () => import('./views/RandomnessView.vue'),
   },
   {
     path: 'lottery/dlt/data-health',
     name: 'lottery-dlt-data-health',
-    component: DataHealthView,
+    component: () => import('./views/DataHealthView.vue'),
   },
 ];

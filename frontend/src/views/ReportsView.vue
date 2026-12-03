@@ -11,7 +11,7 @@
         <div class="page-header-meta">数据来自已保存的持仓与净值记录</div>
         <div class="page-header-buttons">
           <el-button plain @click="printReport">打印 / 保存 PDF</el-button>
-          <el-button type="primary" plain @click="downloadSnapshotCsv">导出快照 CSV</el-button>
+          <el-button type="primary" plain :loading="exporting" @click="downloadSnapshotCsv">导出快照 CSV</el-button>
         </div>
       </div>
     </RevealContent>
@@ -53,6 +53,7 @@
 
 <script setup lang="ts">
 import { ElMessage } from 'element-plus';
+import { ref } from 'vue';
 
 import { downloadApiFile } from '@/api/client';
 import RevealContent from '@/components/common/RevealContent.vue';
@@ -61,10 +62,18 @@ import { getFundDailySnapshotsExportUrl } from '@/plugins/fund/api';
 
 const refreshKey = 0;
 
-function downloadSnapshotCsv(): void {
-  void downloadApiFile(getFundDailySnapshotsExportUrl(), 'hap-fund-daily-snapshots.csv').catch(() => {
-    ElMessage.error('快照下载失败');
-  });
+const exporting = ref(false);
+
+async function downloadSnapshotCsv(): Promise<void> {
+  if (exporting.value) return;
+  exporting.value = true;
+  try {
+    await downloadApiFile(getFundDailySnapshotsExportUrl(), 'hap-fund-daily-snapshots.csv');
+  } catch {
+    ElMessage.error('快照下载失败，请重试。');
+  } finally {
+    exporting.value = false;
+  }
 }
 
 function printReport(): void {
@@ -165,6 +174,11 @@ function printReport(): void {
     display: block;
   }
 
+  :global(.app-shell:has(.reports-page) .sidebar),
+  :global(.app-shell:has(.reports-page) .topbar),
+  .reports-page :deep(.report-actions),
+  .reports-page :deep(.ai-summary-actions),
+  .reports-page :deep(.snapshot-history-controls),
   .page-header-buttons,
   .report-capabilities {
     display: none;

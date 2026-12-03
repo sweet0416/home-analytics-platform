@@ -67,7 +67,7 @@ onMounted(() => {
         observer?.disconnect();
       }
     },
-    { rootMargin: '0px 0px -8% 0px', threshold: 0.12 },
+    { threshold: 0 },
   );
 
   if (root.value) {
@@ -92,12 +92,13 @@ onBeforeUnmount(() => {
 }
 
 .reveal-content.is-visible,
-.reveal-content.is-disabled {
+.reveal-content.is-disabled,
+.reveal-content:focus-within {
   opacity: 1;
   transform: translate3d(0, 0, 0) scale(1);
 }
 
-@media (prefers-reduced-motion: reduce) {
+@media print, (prefers-reduced-motion: reduce) {
   .reveal-content {
     opacity: 1;
     transform: none;

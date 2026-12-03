@@ -255,7 +255,7 @@
 <script setup lang="ts">
 import { Refresh } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { computed, defineComponent, h, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, defineComponent, h, onMounted, ref } from 'vue';
 
 import EmptyState from '@/components/common/EmptyState.vue';
 import MetricCard from '@/components/metric/MetricCard.vue';
@@ -263,6 +263,7 @@ import type { LotterySyncRun, LotterySyncRunDetail } from '@/plugins/lottery/api
 import DltModuleNav from '@/plugins/lottery/components/DltModuleNav.vue';
 import { lotterySyncSourceLabel } from '@/plugins/lottery/sourceLabels';
 import { useLotteryStore } from '@/plugins/lottery/store';
+import { useBackfillPolling } from '@/plugins/lottery/useBackfillPolling';
 
 const lottery = useLotteryStore();
 const backfillStartPage = ref(2);
@@ -270,7 +271,9 @@ const backfillPageCount = ref(5);
 const backfillPageSize = ref(100);
 const backfillForce = ref(false);
 const repairingStages = ref(false);
-let pollTimer: number | undefined;
+const startPolling = useBackfillPolling(refreshProgress, () => {
+  lottery.syncError = '回填进度读取失败，请刷新页面重试。';
+});
 
 const drawTotal = computed(() => String(lottery.draws?.pagination.total ?? '--'));
 const coverageLatestIssue = computed(() => lottery.drawCoverage?.latest_issue_no ?? '--');
@@ -421,22 +424,7 @@ async function handleRepairRuleBindings(): Promise<void> {
   }
 }
 
-function startPolling(): void {
-  stopPolling();
-  pollTimer = window.setInterval(() => {
-    void refreshProgress();
-  }, 3000);
-  void refreshProgress();
-}
-
-function stopPolling(): void {
-  if (pollTimer !== undefined) {
-    window.clearInterval(pollTimer);
-    pollTimer = undefined;
-  }
-}
-
-async function refreshProgress(): Promise<void> {
+async function refreshProgress(): Promise<boolean> {
   await Promise.all([
     lottery.loadSyncState(),
     lottery.loadDraws(),
@@ -447,7 +435,7 @@ async function refreshProgress(): Promise<void> {
     (run) => run.sync_type === 'backfill' && run.status === 'running',
   );
   lottery.syncing = Boolean(running);
-  if (!running) stopPolling();
+  return Boolean(running);
 }
 
 function formatDateTime(value: string | null): string {
@@ -522,11 +510,9 @@ function syncDetailGroups(row: LotterySyncRun): Array<{
 }
 
 onMounted(() => {
-  void lottery.loadOverview();
-});
-
-onBeforeUnmount(() => {
-  stopPolling();
+  void lottery.loadOverview().then(() => {
+    if (lottery.syncRuns?.items.some(run => run.sync_type === 'backfill' && run.status === 'running')) startPolling();
+  });
 });
 
 const InfoBlock = defineComponent({
