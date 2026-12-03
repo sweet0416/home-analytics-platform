@@ -26,26 +26,26 @@
       <el-button plain size="small" :loading="refreshing" @click="refresh">Refresh</el-button>
     </div>
     <section class="home-metrics" aria-label="Current metrics">
-      <article class="home-metric">
+      <RouterLink to="/lottery/dlt/draws" class="home-metric">
         <span class="home-metric-label">Latest draw</span>
         <strong>{{ latestIssue }}</strong>
         <span>{{ drawDetail }}</span>
-      </article>
-      <article class="home-metric">
+      </RouterLink>
+      <RouterLink to="/lottery/dlt/data-health" class="home-metric">
         <span class="home-metric-label">Draw sync</span>
         <strong>{{ syncStatus }}</strong>
         <span>Latest lottery update</span>
-      </article>
-      <article class="home-metric">
+      </RouterLink>
+      <RouterLink to="/docker" class="home-metric">
         <span class="home-metric-label">Docker host</span>
         <strong>{{ dockerSummary }}</strong>
         <span>All host containers, including stopped</span>
-      </article>
-      <article class="home-metric">
+      </RouterLink>
+      <RouterLink to="/pve" class="home-metric">
         <span class="home-metric-label">PVE</span>
         <strong>{{ pveSummary }}</strong>
         <span>Configured infrastructure</span>
-      </article>
+      </RouterLink>
     </section>
 
     <div class="home-section-heading">
@@ -97,7 +97,7 @@ const syncStatus = computed(() => {
   const status = drawSync.value.latest_run?.status;
   if (!status) return 'No run yet';
   const labels: Record<string, string> = {
-    running: 'Running', success: 'Up to date', partial_success: 'Partial', failed: 'Failed',
+    running: 'Running', success: 'Succeeded', partial_success: 'Partial', failed: 'Failed',
   };
   return labels[status] ?? status;
 });
@@ -146,3 +146,10 @@ async function refresh(): Promise<void> {
 
 onMounted(refresh);
 </script>
+
+<style scoped>
+.home-metric:hover,
+.home-metric:focus-visible {
+  border-color: var(--color-primary);
+}
+</style>

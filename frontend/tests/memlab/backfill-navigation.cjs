@@ -33,7 +33,7 @@ async function beforeInitialPageLoad(page) {
     if (url.pathname.endsWith('/disclaimer')) return respond({ disclaimer: 'fixture' });
     if (url.pathname.endsWith('/sync/status')) {
       if (running) statusReads++;
-      return respond(null);
+      return respond({ enabled: true, running: true, cron: "0 22 * * *", timezone: "Asia/Shanghai", latest_run: null });
     }
     if (url.pathname.endsWith('/sync/runs') || url.pathname.endsWith('/draws')) {
       const items = running && url.pathname.endsWith('/sync/runs')
@@ -66,6 +66,9 @@ async function back(page) {
     page.click('.dlt-module-nav a[href="' + baseline + '"]'),
   ]);
   await page.waitForFunction(path => location.pathname === path, {}, baseline);
+  const syncButton = '.history-actions button.el-button--primary';
+  assert.equal(await page.$eval(syncButton, button => button.classList.contains('is-loading')), true,
+    'Navigating must not clear an outstanding submission');
   running = true;
   await delayed();
   delayed = undefined;
@@ -74,6 +77,8 @@ async function back(page) {
   await wait(3300);
   assert.equal(statusReads, 1, 'The previous page is still polling after navigation');
   running = false;
+  assert.equal(await page.$eval(syncButton, button => button.classList.contains('is-loading')), false,
+    'A running scheduler must not keep the sync button busy');
 }
 
 module.exports = { url: () => origin + baseline, beforeInitialPageLoad, action, back };

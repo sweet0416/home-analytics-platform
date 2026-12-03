@@ -11,7 +11,7 @@
         <el-button
           type="primary"
           :icon="Refresh"
-          :loading="lottery.syncing"
+          :loading="lottery.syncing || polling"
           @click="handleSync"
         >
           立即同步
@@ -177,7 +177,7 @@
           <el-button
             type="primary"
             plain
-            :loading="lottery.syncing"
+            :loading="lottery.syncing || polling"
             @click="handleBackfill"
           >
             历史回填
@@ -246,7 +246,7 @@ const backfillPageCount = ref(5);
 const backfillPageSize = ref(100);
 const backfillForce = ref(false);
 let countdownTimer: number | undefined;
-const startBackfillPolling = useBackfillPolling(refreshBackfillProgress, () => {
+const { start: startBackfillPolling, polling } = useBackfillPolling(refreshBackfillProgress, () => {
   lottery.syncError = '回填进度读取失败，请刷新页面重试。';
 });
 
@@ -500,13 +500,13 @@ async function handleSync(): Promise<void> {
 }
 
 async function handleBackfill(): Promise<void> {
-  await lottery.backfill({
+  const accepted = await lottery.backfill({
     start_page: backfillStartPage.value,
     page_count: backfillPageCount.value,
     page_size: backfillPageSize.value,
     force: backfillForce.value,
   });
-  startBackfillPolling();
+  if (accepted) startBackfillPolling();
 }
 
 async function loadWorkbench(): Promise<void> {
@@ -519,7 +519,7 @@ async function loadWorkbench(): Promise<void> {
 
 onMounted(() => {
   void loadWorkbench().then(() => {
-    if (lottery.syncRuns?.items.some(run => run.sync_type === 'backfill' && run.status === 'running')) startBackfillPolling();
+    if (lottery.hasRunningBackfill) startBackfillPolling();
   });
   countdownTimer = window.setInterval(() => {
     now.value = new Date();
@@ -534,14 +534,11 @@ onBeforeUnmount(() => {
 
 async function refreshBackfillProgress(): Promise<boolean> {
   await Promise.all([lottery.loadSyncState(), lottery.loadDraws(), lottery.loadDrawCoverage()]);
-  const runningBackfill = lottery.syncRuns?.items.some(
-    (run) => run.sync_type === 'backfill' && run.status === 'running',
-  );
-  lottery.syncing = Boolean(runningBackfill);
+  const runningBackfill = lottery.hasRunningBackfill;
   if (!runningBackfill) {
     await lottery.loadStatistics();
   }
-  return Boolean(runningBackfill);
+  return runningBackfill;
 }
 </script>
 

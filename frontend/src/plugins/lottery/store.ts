@@ -106,6 +106,10 @@ export const useLotteryStore = defineStore('lottery', {
     error: '',
     syncError: '',
   }),
+  getters: {
+    hasRunningBackfill: (state): boolean =>
+      state.syncRuns?.items.some(run => run.sync_type === 'backfill' && run.status === 'running') ?? false,
+  },
   actions: {
     async loadOverview(): Promise<void> {
       this.loading = true;
@@ -280,11 +284,13 @@ export const useLotteryStore = defineStore('lottery', {
     async backtestNumbers(payload: LotteryBacktestRequest): Promise<void> {
       this.backtest = await backtestNumbersRequest(payload);
     },
-    async backfill(payload: LotteryBackfillRequest): Promise<void> {
+    async backfill(payload: LotteryBackfillRequest): Promise<boolean> {
+      let accepted = false;
       this.syncing = true;
       this.syncError = '';
       try {
         this.latestBackfillJob = await startBackfill(payload);
+        accepted = true;
         await Promise.all([
           this.loadDraws(),
           this.loadDrawCoverage(),
@@ -297,8 +303,9 @@ export const useLotteryStore = defineStore('lottery', {
       } catch (error) {
         this.syncError = error instanceof Error ? error.message : 'Failed to backfill lottery draws';
       } finally {
-        this.syncing = this.syncStatus?.running ?? false;
+        this.syncing = false;
       }
+      return accepted;
     },
     async syncNow(): Promise<void> {
       this.syncing = true;

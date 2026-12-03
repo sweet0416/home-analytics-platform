@@ -601,6 +601,8 @@ async function restoreBackup(fileName: string): Promise<void> {
 }
 
 async function sendNotificationTest(): Promise<void> {
+  if (system.notificationLoading) return;
+  notificationResults.value = [];
   try {
     const result = await system.sendNotificationTest(notificationForm.value);
     notificationResults.value = result.results;

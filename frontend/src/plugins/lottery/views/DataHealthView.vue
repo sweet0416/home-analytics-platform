@@ -6,7 +6,7 @@
         <div class="page-subtitle">集中查看大乐透数据范围、同步任务、回填进度和异常状态</div>
       </div>
       <div class="health-actions">
-        <el-button type="primary" :icon="Refresh" :loading="lottery.syncing" @click="handleSync">
+        <el-button type="primary" :icon="Refresh" :loading="lottery.syncing || polling" @click="handleSync">
           立即同步
         </el-button>
       </div>
@@ -146,7 +146,7 @@
             />
           </div>
           <el-checkbox v-model="backfillForce">覆盖更新</el-checkbox>
-          <el-button type="primary" plain :loading="lottery.syncing" @click="handleBackfill">
+          <el-button type="primary" plain :loading="lottery.syncing || polling" @click="handleBackfill">
             后台回填
           </el-button>
         </div>
@@ -271,7 +271,7 @@ const backfillPageCount = ref(5);
 const backfillPageSize = ref(100);
 const backfillForce = ref(false);
 const repairingStages = ref(false);
-const startPolling = useBackfillPolling(refreshProgress, () => {
+const { start: startPolling, polling } = useBackfillPolling(refreshProgress, () => {
   lottery.syncError = '回填进度读取失败，请刷新页面重试。';
 });
 
@@ -387,13 +387,13 @@ async function handleSync(): Promise<void> {
 }
 
 async function handleBackfill(): Promise<void> {
-  await lottery.backfill({
+  const accepted = await lottery.backfill({
     start_page: backfillStartPage.value,
     page_count: backfillPageCount.value,
     page_size: backfillPageSize.value,
     force: backfillForce.value,
   });
-  startPolling();
+  if (accepted) startPolling();
 }
 
 async function handleRepairRuleBindings(): Promise<void> {
@@ -431,11 +431,8 @@ async function refreshProgress(): Promise<boolean> {
     lottery.loadDrawCoverage(),
     lottery.loadDataStageReport(),
   ]);
-  const running = lottery.syncRuns?.items.some(
-    (run) => run.sync_type === 'backfill' && run.status === 'running',
-  );
-  lottery.syncing = Boolean(running);
-  return Boolean(running);
+  const running = lottery.hasRunningBackfill;
+  return running;
 }
 
 function formatDateTime(value: string | null): string {
@@ -511,7 +508,7 @@ function syncDetailGroups(row: LotterySyncRun): Array<{
 
 onMounted(() => {
   void lottery.loadOverview().then(() => {
-    if (lottery.syncRuns?.items.some(run => run.sync_type === 'backfill' && run.status === 'running')) startPolling();
+    if (lottery.hasRunningBackfill) startPolling();
   });
 });
 
