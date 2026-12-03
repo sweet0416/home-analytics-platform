@@ -250,3 +250,26 @@ def test_duplicate_official_issues_trigger_fallback_before_writing(db_session, m
     assert result["status"] == "success"
     assert result["source"] == "500_lottery"
     assert result["inserted_count"] == LotteryRepository(db_session).count_draws() == 1
+
+
+def test_corrected_official_draw_updates_once_and_survives_retry(db_session, monkeypatch):
+    class CorrectedSource(FakeSportteryDrawSource):
+        def fetch_page(self, page, page_size):
+            original = super().fetch_page(page, page_size)
+            return replace(original, records=[replace(original.records[0], back_numbers=[7, 8])])
+
+    repository = LotteryRepository(db_session)
+    repository.ensure_dlt_seed_data()
+    service = LotteryService(db_session)
+    command = DrawSyncCommand(page=1, page_size=100)
+    monkeypatch.setattr(services, "SportteryDrawSource", FakeSportteryDrawSource)
+    assert service.sync_draws(command)["inserted_count"] == 1
+    original_id = repository.get_draw_by_issue("25082").id
+
+    monkeypatch.setattr(services, "SportteryDrawSource", CorrectedSource)
+    assert service.sync_draws(command)["updated_count"] == 1
+    assert service.sync_draws(command)["skipped_count"] == 1
+    db_session.expire_all()
+    assert repository.count_draws() == 1
+    assert repository.get_draw_by_issue("25082").id == original_id
+    assert service.get_latest_draw()["back_numbers"] == [7, 8]
