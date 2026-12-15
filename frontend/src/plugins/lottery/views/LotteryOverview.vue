@@ -1,27 +1,19 @@
 <template>
   <div class="lottery-workbench">
     <section class="page-header lottery-header">
-      <div>
-        <h1 class="page-title">超级大乐透工作台</h1>
-        <div class="page-subtitle">开奖、数据健康、统计信号和选号工具的统一入口</div>
-      </div>
-      <div class="lottery-actions">
-        <RouterLink to="/lottery/dlt/draws" class="back-link">历史开奖</RouterLink>
-        <RouterLink to="/lottery/dlt/data-health" class="back-link">数据健康</RouterLink>
-        <el-button
-          type="primary"
-          :icon="Refresh"
-          :loading="lottery.syncing || polling"
-          @click="handleSync"
-        >
-          立即同步
-        </el-button>
-      </div>
+      <h1 class="page-title">超级大乐透</h1>
+      <div class="page-subtitle">{{ drawScheduleLabel }}</div>
+      <el-button
+        type="primary"
+        :icon="Refresh"
+        :loading="lottery.syncing || polling"
+        @click="handleSync"
+      >
+        立即同步
+      </el-button>
     </section>
 
     <DltModuleNav />
-
-    <DisclaimerAlert v-if="lottery.disclaimer" :text="lottery.disclaimer" />
 
     <el-alert
       v-if="lottery.error || lottery.syncError || statsError"
@@ -32,19 +24,17 @@
       show-icon
     />
 
-    <section class="hero-grid">
-      <div class="panel latest-draw-panel">
-        <div class="panel-header">
-          <div>
-            <h2 class="panel-title">最新开奖</h2>
-            <span class="panel-meta">{{ latestDrawDate }}</span>
-          </div>
+    <section class="panel draw-panel">
+      <div class="latest-draw-panel">
+        <header class="draw-heading">
+          <h2 class="panel-title">最新开奖</h2>
+          <strong v-if="latestDraw" class="issue-badge">第 {{ latestDraw.issue_no }} 期</strong>
+          <span class="panel-meta">{{ latestDrawDate }}</span>
           <RouterLink to="/lottery/dlt/draws" class="panel-link">查看全部</RouterLink>
-        </div>
-        <div class="panel-body latest-draw-body">
-          <div v-if="latestDraw" class="latest-draw">
-            <div class="issue-badge">第 {{ latestDraw.issue_no }} 期</div>
-            <div class="draw-line">
+        </header>
+        <div v-if="latestDraw" class="latest-draw">
+          <div class="draw-line">
+            <div class="number-group">
               <span class="draw-label">前区</span>
               <LotteryBall
                 v-for="number in latestDraw.front_numbers"
@@ -53,7 +43,7 @@
                 area="front"
               />
             </div>
-            <div class="draw-line">
+            <div class="number-group">
               <span class="draw-label back-label">后区</span>
               <LotteryBall
                 v-for="number in latestDraw.back_numbers"
@@ -62,45 +52,44 @@
                 area="back"
               />
             </div>
-            <div class="draw-extra">
-              <span>销售额 {{ formatMoney(latestDraw.sales_amount) }}</span>
-              <span>奖池 {{ formatMoney(latestDraw.pool_amount) }}</span>
-            </div>
           </div>
-          <p v-else-if="!lottery.draws" role="status">{{ lottery.loading ? '正在读取开奖数据…' : '开奖数据暂不可用' }}</p>
-          <EmptyState
-            v-else
-            title="暂无开奖数据"
-            description="点击立即同步后会拉取大乐透开奖历史。"
-          />
+          <div class="draw-extra">
+            <span>销售额（元） <b>{{ formatMoney(latestDraw.sales_amount) }}</b></span>
+            <span>奖池（元） <b>{{ formatMoney(latestDraw.pool_amount) }}</b></span>
+          </div>
         </div>
+        <p v-else-if="!lottery.draws" role="status">{{ lottery.loading ? '正在读取开奖数据…' : '开奖数据暂不可用' }}</p>
+        <EmptyState
+          v-else
+          title="暂无开奖数据"
+          description="点击立即同步后会拉取大乐透开奖历史。"
+        />
       </div>
 
-      <div class="panel countdown-panel">
-        <div class="panel-header">
+      <div class="countdown-panel">
+        <div class="draw-heading">
           <h2 class="panel-title">预计下期开奖</h2>
-          <span class="panel-meta">{{ drawScheduleLabel }}</span>
+          <span class="panel-meta">{{ nextDrawDateTime }}</span>
         </div>
-        <div class="panel-body countdown-body">
-          <div class="countdown-value">{{ nextDrawCountdown }}</div>
-          <div class="countdown-meta">{{ nextDrawDateTime }}</div>
-          <div class="countdown-note">倒计时用于提醒开奖时间，不代表任何预测信号。</div>
-        </div>
+        <div class="countdown-value" role="timer">{{ nextDrawCountdown }}</div>
+        <div class="countdown-note">倒计时用于提醒开奖时间，不代表任何预测信号。</div>
+      </div>
+
+      <div class="overview-metrics">
+        <InfoBlock label="开奖数据" :value="drawTotal" :meta="coverageStatus" />
+        <InfoBlock label="数据范围" :value="coverageYears" :meta="coverageYearSpan" />
+        <InfoBlock label="同步状态" :value="syncStatusText" :meta="syncMeta" />
+        <InfoBlock label="统计样本" :value="statisticsSampleSize" :meta="statisticsLatestIssue" />
       </div>
     </section>
 
-    <div class="grid metrics overview-metrics">
-      <MetricCard label="开奖数据" :value="drawTotal" :meta="coverageStatus" :delay="60" />
-      <MetricCard label="数据范围" :value="coverageYears" :meta="coverageYearSpan" :delay="120" />
-      <MetricCard label="同步状态" :value="syncStatusText" :meta="syncMeta" :delay="180" />
-      <MetricCard label="统计样本" :value="statisticsSampleSize" :meta="statisticsLatestIssue" :delay="240" />
-    </div>
+    <DisclaimerAlert v-if="lottery.disclaimer" :text="lottery.disclaimer" />
 
     <section class="panel signal-panel">
       <div class="panel-header">
         <div>
-          <h2 class="panel-title">统计信号</h2>
-          <span class="panel-meta">基于最近 {{ lottery.statistics?.sample_size ?? '--' }} 期</span>
+          <h2 class="panel-title">号码冷热</h2>
+          <span class="panel-meta">最近 {{ lottery.statistics?.sample_size ?? '--' }} 期出现次数</span>
         </div>
         <RouterLink to="/lottery/dlt/statistics" class="panel-link">完整统计</RouterLink>
       </div>
@@ -112,18 +101,22 @@
       </div>
     </section>
 
-    <section class="tool-grid">
-      <RouterLink
-        v-for="item in toolCards"
-        :key="item.path"
-        :to="item.path"
-        class="tool-card panel"
-      >
-        <div class="tool-card-kicker">{{ item.kicker }}</div>
-        <div class="tool-card-title">{{ item.title }}</div>
-        <p>{{ item.description }}</p>
-        <span>{{ item.action }}</span>
-      </RouterLink>
+    <section class="panel tool-panel">
+      <div class="panel-header">
+        <h2 class="panel-title">常用工具</h2>
+      </div>
+      <div class="tool-grid">
+        <RouterLink
+          v-for="item in toolCards"
+          :key="item.path"
+          :to="item.path"
+          class="tool-link"
+        >
+          <strong>{{ item.title }}</strong>
+          <p>{{ item.description }}</p>
+          <span>{{ item.action }} <ArrowRight aria-hidden="true" /></span>
+        </RouterLink>
+      </div>
     </section>
 
     <section class="panel data-range-panel">
@@ -157,15 +150,16 @@
         <div class="backfill-controls">
           <div class="backfill-field">
             <span>起始页</span>
-            <el-input-number v-model="backfillStartPage" :min="1" :max="200" size="small" />
+            <el-input-number aria-label="起始页" v-model="backfillStartPage" :min="1" :max="200" size="small" />
           </div>
           <div class="backfill-field">
             <span>页数</span>
-            <el-input-number v-model="backfillPageCount" :min="1" :max="20" size="small" />
+            <el-input-number aria-label="页数" v-model="backfillPageCount" :min="1" :max="20" size="small" />
           </div>
           <div class="backfill-field">
             <span>每页</span>
             <el-input-number
+              aria-label="每页"
               v-model="backfillPageSize"
               :min="20"
               :max="500"
@@ -196,7 +190,7 @@
     <section class="panel rule-panel">
       <div class="panel-header">
         <h2 class="panel-title">规则速览</h2>
-        <a v-if="lottery.rule?.official_url" :href="lottery.rule.official_url" target="_blank">
+        <a v-if="lottery.rule?.official_url" :href="lottery.rule.official_url" target="_blank" rel="noopener noreferrer">
           官方来源
         </a>
       </div>
@@ -224,11 +218,10 @@
 </template>
 
 <script setup lang="ts">
-import { Refresh } from '@element-plus/icons-vue';
+import { ArrowRight, Refresh } from '@element-plus/icons-vue';
 import { computed, defineComponent, h, onBeforeUnmount, onMounted, ref, type PropType } from 'vue';
 
 import EmptyState from '@/components/common/EmptyState.vue';
-import MetricCard from '@/components/metric/MetricCard.vue';
 import type { LotteryDraw, LotteryNumberFrequency } from '@/plugins/lottery/api';
 import DisclaimerAlert from '@/plugins/lottery/components/DisclaimerAlert.vue';
 import DltModuleNav from '@/plugins/lottery/components/DltModuleNav.vue';
@@ -285,7 +278,7 @@ const NumberSignal = defineComponent({
               props.items.map((item) =>
                 h('div', { class: 'signal-ball-wrap', key: `${props.area}-${item.number}` }, [
                   h(LotteryBall, { value: item.number, area: props.area }),
-                  h('small', `x${item.count}`),
+                  h('small', `${item.count}次`),
                 ]),
               ),
             )
@@ -297,42 +290,36 @@ const NumberSignal = defineComponent({
 const toolCards = [
   {
     title: '选号推荐',
-    kicker: 'Recommendation',
     description: '结合历史同期、冷热、遗漏和结构平衡生成 5 组候选号码。',
     action: '生成推荐',
     path: '/lottery/dlt/recommendations',
   },
   {
     title: '组合回测',
-    kicker: 'Backtest',
     description: '把一组 5+2 放回历史开奖库，查看历史命中和固定奖回报。',
     action: '开始回测',
     path: '/lottery/dlt/backtest',
   },
   {
     title: '胆拖辅助',
-    kicker: 'Dantuo',
     description: '管理定胆、拖码、杀号和成本，辅助构造复式/胆拖方案。',
     action: '配置方案',
     path: '/lottery/dlt/dantuo',
   },
   {
     title: '历史同期',
-    kicker: 'Same Period',
     description: '按期号后三位对比往年同期开奖，观察重复号码和结构。',
     action: '查看同期',
     path: '/lottery/dlt/same-period',
   },
   {
     title: '模拟选号',
-    kicker: 'Monte Carlo',
     description: '用随机模拟和理论概率快速生成候选组合，作为娱乐参考。',
     action: '运行模拟',
     path: '/lottery/dlt/simulation',
   },
   {
     title: '热力图',
-    kicker: 'Heatmap',
     description: '查看号码近期出现密度、遗漏和热冷变化。',
     action: '打开热图',
     path: '/lottery/dlt/heatmap',
@@ -545,318 +532,286 @@ async function refreshBackfillProgress(): Promise<boolean> {
 <style scoped>
 .lottery-workbench {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
 }
 
-.lottery-header {
+.lottery-workbench .lottery-header {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
   align-items: center;
+  margin-bottom: 0;
 }
 
-.lottery-actions {
+.lottery-header .page-subtitle { margin: 0; }
+.lottery-header .el-button { grid-area: 1 / 2 / 3 / 3; }
+.lottery-workbench .dlt-module-nav { margin-bottom: 0; }
+
+.draw-heading,
+.draw-line,
+.draw-extra,
+.backfill-controls,
+.backfill-progress,
+.backfill-field {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
 }
 
-.back-link,
-.panel-link,
-.panel-header a,
-.panel-meta {
+.draw-heading a,
+.panel-header a {
   color: var(--color-primary);
   font-size: 13px;
 }
 
-.back-link {
-  border: 1px solid rgba(56, 189, 248, 0.24);
-  border-radius: 8px;
-  color: var(--color-muted);
-  padding: 8px 12px;
-}
+.draw-heading a { margin-left: auto; }
+.panel-header a { flex: none; }
+.draw-heading a:hover,
+.panel-header a:hover { text-decoration: underline; text-underline-offset: 4px; }
 
-.back-link:hover,
-.panel-link:hover {
-  color: var(--color-text);
-}
-
-.sync-alert {
-  margin-top: -4px;
-}
-
-.hero-grid {
+.draw-panel {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.65fr);
-  gap: 16px;
+  grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr);
 }
 
 .latest-draw-panel,
 .countdown-panel {
-  min-height: 220px;
+  min-width: 0;
+  padding: 24px;
 }
 
-.latest-draw-body,
-.countdown-body {
-  height: calc(100% - 49px);
-}
+.draw-heading { gap: 6px 14px; }
+.issue-badge { font-size: 14px; color: var(--color-primary); }
 
-.latest-draw {
-  display: grid;
-  gap: 14px;
-}
-
-.issue-badge {
-  width: fit-content;
-  border: 1px solid rgba(56, 189, 248, 0.28);
-  border-radius: 999px;
-  background: rgba(56, 189, 248, 0.1);
-  color: #bae6fd;
-  font-size: 13px;
-  font-weight: 700;
-  padding: 7px 10px;
+.panel-meta,
+.draw-extra,
+.countdown-note,
+.backfill-field span,
+.backfill-summary,
+.backfill-progress,
+:deep(.signal-ball-wrap small),
+:deep(.signal-empty),
+:deep(.info-meta) {
+  color: var(--color-muted);
+  font-size: 12px;
 }
 
 .draw-line {
-  align-items: center;
+  --ball-size: 44px;
+  --ball-font: 20px;
+  gap: 12px 22px;
+  margin-block: 20px;
+}
+
+.number-group {
   display: flex;
-  flex-wrap: wrap;
   gap: 8px;
+  align-items: center;
+  color: var(--color-primary);
 }
 
-.draw-label {
-  color: var(--color-muted);
-  font-size: 12px;
-  min-width: 34px;
+.number-group + .number-group { color: var(--color-accent); }
+
+.number-group :deep(.lottery-ball) {
+  background: var(--color-primary);
+  color: var(--color-bg);
 }
 
-.back-label {
-  color: #fbbf24;
-}
-
-.draw-extra {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  color: var(--color-muted);
-  font-size: 12px;
-}
-
-.countdown-body {
-  display: grid;
-  align-content: center;
-  gap: 10px;
-}
+.number-group :deep(.lottery-ball.back) { background: var(--color-accent); }
+.draw-label { font-size: 13px; margin-right: 2px; }
+.draw-extra { gap: 6px 28px; }
+.draw-extra b { color: var(--color-text-soft); font-size: 14px; font-weight: 600; }
+.countdown-panel { border-inline-start: 1px solid var(--color-border-soft); }
 
 .countdown-value {
-  color: #d8f7ff;
-  font-variant-numeric: tabular-nums;
+  color: var(--color-accent);
   font-size: 36px;
-  font-weight: 800;
-  line-height: 1;
-  text-shadow: 0 0 24px rgba(56, 189, 248, 0.24);
+  font-weight: 620;
+  letter-spacing: 0.01em;
+  line-height: 44px;
+  margin-block: 20px;
 }
 
-.countdown-meta,
-.countdown-note {
-  color: var(--color-muted);
-  font-size: 13px;
-}
-
-.overview-metrics {
-  margin-top: 0;
-}
-
+.overview-metrics,
 .signal-grid,
 .data-range-grid,
 .sync-grid,
 .rule-summary {
   display: grid;
-  gap: 12px;
+  gap: 16px 24px;
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-.number-signal,
-.info-block {
-  border: 1px solid rgba(148, 163, 184, 0.14);
-  border-radius: 8px;
+.overview-metrics {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--color-border-soft);
+  padding: 17px 24px;
+}
+
+:deep(.info-value) {
+  margin: 3px 0;
+  overflow-wrap: anywhere;
+  font-size: 18px;
+  font-weight: 650;
+}
+
+:deep(.signal-title),
+:deep(.info-label) {
+  color: var(--color-text-soft);
+  font-size: 13px;
+}
+
+:deep(.number-signal),
+:deep(.info-block) {
   min-width: 0;
-  padding: 12px;
+  overflow-wrap: anywhere;
 }
 
-.signal-title,
-.info-label {
-  color: var(--color-muted);
-  font-size: 12px;
+.signal-grid {
+  grid-template-columns: repeat(2, minmax(0, 1.4fr)) repeat(2, minmax(0, 1fr));
 }
 
-.signal-balls {
+:deep(.signal-balls) {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 10px;
+  margin-top: 12px;
 }
 
-.signal-ball-wrap {
-  align-items: center;
+:deep(.signal-ball-wrap) {
   display: grid;
-  gap: 4px;
+  gap: 6px;
   justify-items: center;
 }
 
-.signal-ball-wrap small,
-.signal-empty,
-.info-meta {
-  color: var(--color-muted);
-  font-size: 12px;
-}
+:deep(.signal-empty) { margin-top: 10px; }
 
-.signal-empty {
-  margin-top: 10px;
-}
-
-.info-value {
-  margin-top: 8px;
-  overflow-wrap: anywhere;
-  font-size: 20px;
-  font-weight: 720;
-}
-
-.info-meta {
-  line-height: 1.45;
-  margin-top: 6px;
+.panel-header > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
 }
 
 .tool-grid {
   display: grid;
-  gap: 12px;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.tool-card {
+.tool-link {
   display: grid;
-  gap: 8px;
-  padding: 14px;
-  transition:
-    border-color 160ms ease,
-    transform 160ms ease,
-    background 160ms ease;
+  align-items: baseline;
+  grid-template-columns: 1fr auto;
+  gap: 5px 12px;
+  padding: 16px 22px;
+  outline-offset: -3px;
 }
 
-.tool-card:hover {
-  border-color: rgba(56, 189, 248, 0.42);
-  background: rgba(56, 189, 248, 0.06);
-  transform: translateY(-2px);
-}
+.tool-link:nth-child(odd) { border-right: 1px solid var(--color-border-soft); }
+.tool-link:nth-child(n + 3) { border-top: 1px solid var(--color-border-soft); }
+.tool-link:hover { background: var(--color-card-hover); }
 
-.tool-card-kicker {
-  color: #7dd3fc;
-  font-size: 11px;
-  font-weight: 760;
-  text-transform: uppercase;
-}
-
-.tool-card-title {
-  font-size: 16px;
-  font-weight: 760;
-}
-
-.tool-card p {
+.tool-link p {
+  grid-column: 1 / -1;
   margin: 0;
   color: var(--color-muted);
   font-size: 13px;
-  line-height: 1.55;
+  line-height: 1.6;
 }
 
-.tool-card span {
+.tool-link span {
+  grid-row: 1;
+  grid-column: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: var(--color-primary);
   font-size: 13px;
-  font-weight: 700;
 }
+
+.tool-link svg { width: 13px; height: 13px; }
 
 .backfill-box {
-  border-top: 1px solid rgba(148, 163, 184, 0.12);
+  border-top: 1px solid var(--color-border-soft);
   display: grid;
-  gap: 10px;
-  margin-top: 14px;
-  padding: 14px 16px 16px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 18px 22px;
 }
 
-.backfill-controls {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
+.backfill-controls { gap: 12px 18px; }
+.backfill-field { gap: 7px; }
+.backfill-progress { overflow-wrap: anywhere; }
+
+.fixed-prizes {
+  padding: 0 22px 18px;
+  overflow-x: auto;
 }
 
-.backfill-field {
-  align-items: center;
-  display: flex;
-  gap: 8px;
+.fixed-prizes summary {
+  cursor: pointer;
+  color: var(--color-primary);
 }
 
-.backfill-field span,
-.backfill-summary,
-.backfill-progress {
-  color: var(--color-muted);
-  font-size: 12px;
+.fixed-prizes table {
+  width: 100%;
+  margin-top: 10px;
+  text-align: left;
+  border-collapse: collapse;
 }
 
-.backfill-progress {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+.fixed-prizes th,
+.fixed-prizes td {
+  border-bottom: 1px solid var(--color-border-soft);
+  padding: 10px;
+  font-size: 13px;
 }
 
-@media (max-width: 1120px) {
-  .hero-grid,
-  .tool-grid {
-    grid-template-columns: 1fr 1fr;
-  }
+@container (max-width: 1080px) {
+  .signal-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .draw-line { --ball-size: 38px; --ball-font: 17px; }
+  .countdown-value { font-size: 30px; line-height: 38px; }
+  .latest-draw-panel, .countdown-panel { padding: 20px; }
+}
 
-  .signal-grid,
-  .data-range-grid,
-  .sync-grid,
-  .rule-summary {
+@container (max-width: 800px) {
+  .draw-panel { grid-template-columns: minmax(0, 1fr); }
+  .countdown-panel { border-inline-start: none; border-top: 1px solid var(--color-border-soft); }
+  .countdown-value { margin-block: 10px; }
+  .overview-metrics, .data-range-grid, .sync-grid, .rule-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-@media (max-width: 760px) {
-  .lottery-header,
-  .lottery-actions {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .hero-grid,
-  .tool-grid,
-  .signal-grid,
-  .data-range-grid,
-  .sync-grid,
-  .rule-summary {
-    grid-template-columns: 1fr;
-  }
-
-  .countdown-value {
-    font-size: 30px;
-  }
-
-  .backfill-controls,
-  .backfill-field {
-    align-items: stretch;
-    flex-direction: column;
-  }
+@container (max-width: 620px) {
+  .lottery-header .page-subtitle { grid-column: 1 / -1; }
+  .lottery-header .el-button { grid-row: 1; }
+  .latest-draw-panel .panel-meta { order: 1; flex-basis: 100%; }
+  .latest-draw-panel, .countdown-panel, .overview-metrics, .tool-link,
+  .backfill-box, .fixed-prizes { padding: 16px; }
+  .tool-grid, .signal-grid { grid-template-columns: minmax(0, 1fr); }
+  .tool-link:nth-child(odd) { border-right: none; }
+  .tool-link + .tool-link { border-top: 1px solid var(--color-border-soft); }
+  .draw-line { --ball-size: 34px; --ball-font: 16px; margin-block: 16px; }
+  .number-group { gap: 6px; }
+  .draw-extra { flex-direction: column; align-items: stretch; }
+  .draw-extra span { display: flex; justify-content: space-between; align-items: center; }
+  .backfill-controls { flex-direction: column; align-items: stretch; }
+  .backfill-field { justify-content: space-between; }
+  .backfill-field :deep(.el-input-number) { width: 70%; }
+  .backfill-field :deep(.el-input-number--small) { height: 36px; line-height: 34px; }
+  .backfill-field :deep(.el-input__wrapper) { min-height: 36px; }
+  .overview-metrics, .data-range-grid, .sync-grid, .rule-summary { column-gap: 12px; }
+  :deep(.info-value) { font-size: 16px; }
+  .fixed-prizes th, .fixed-prizes td { padding: 6px 4px; font-size: 12px; }
 }
-.fixed-prizes {
-  padding: 0 1rem 1rem;
-}
-.fixed-prizes summary {
-  cursor: pointer;
-}
-.fixed-prizes table {
-  margin-top: .6rem;
-  border-spacing: .8rem .3rem;
-  font-variant-numeric: tabular-nums;
-  text-align: left;
+
+@container (max-width: 315px) {
+  .draw-line { --ball-size: 29px; --ball-font: 14px; }
+  .number-group { gap: 4px; }
 }
 </style>

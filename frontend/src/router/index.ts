@@ -35,7 +35,7 @@ const routes: RouteRecordRaw[] = [
         path: 'stocks',
         name: 'stocks-placeholder',
         component: () => import('@/views/PlaceholderView.vue'),
-        meta: { title: 'Stocks', subtitle: '股票行情、持仓与走势图模块' },
+        meta: { title: '股票', subtitle: '股票行情、持仓与走势图模块' },
       },
       {
         path: 'pve-legacy',
@@ -45,13 +45,13 @@ const routes: RouteRecordRaw[] = [
         path: 'ai-lab',
         name: 'ai-lab-placeholder',
         component: () => import('@/views/PlaceholderView.vue'),
-        meta: { title: 'AI Lab', subtitle: '本地 AI 实验与自动化能力模块' },
+        meta: { title: 'AI 实验室', subtitle: '本地 AI 实验与自动化能力模块' },
       },
       {
         path: 'automation',
         name: 'automation-placeholder',
         component: () => import('@/views/PlaceholderView.vue'),
-        meta: { title: 'Automation', subtitle: '自动更新、日报、备份与定时任务模块' },
+        meta: { title: '自动化', subtitle: '自动更新、日报、备份与定时任务模块' },
       },
       {
         path: 'reports',

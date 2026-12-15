@@ -16,24 +16,18 @@ const formatted = computed(() => String(props.value).padStart(2, '0'));
 <style scoped>
 .lottery-ball {
   display: inline-grid;
-  width: 30px;
-  height: 30px;
+  flex: none;
+  width: var(--ball-size, 28px);
+  height: var(--ball-size, 28px);
   place-items: center;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 750;
+  border-radius: 50%;
+  font-size: var(--ball-font, 13px);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  background: color-mix(in srgb, currentColor 13%, transparent);
+  color: var(--color-primary);
 }
 
-.lottery-ball.front {
-  border: 1px solid rgba(56, 189, 248, 0.58);
-  background: rgba(56, 189, 248, 0.14);
-  color: #7dd3fc;
-}
-
-.lottery-ball.back {
-  border: 1px solid rgba(245, 158, 11, 0.62);
-  background: rgba(245, 158, 11, 0.15);
-  color: #fbbf24;
-}
+.lottery-ball.back { color: var(--color-accent); }
 </style>
-

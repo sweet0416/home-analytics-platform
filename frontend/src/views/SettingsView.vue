@@ -2,7 +2,7 @@
   <div>
     <section class="page-header">
       <div>
-        <h1 class="page-title">Settings</h1>
+        <h1 class="page-title">系统设置</h1>
         <div class="page-subtitle">平台配置、插件配置、数据源与备份策略</div>
       </div>
     </section>

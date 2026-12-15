@@ -1,8 +1,13 @@
 <template>
-  <div class="disclaimer">{{ text }}</div>
+  <div class="disclaimer" role="note">
+    <InfoFilled aria-hidden="true" />
+    <span>{{ text }}</span>
+  </div>
 </template>
 
 <script setup lang="ts">
+import { InfoFilled } from '@element-plus/icons-vue';
+
 defineProps<{
   text: string;
 }>();
@@ -10,12 +15,20 @@ defineProps<{
 
 <style scoped>
 .disclaimer {
-  border: 1px solid rgba(245, 158, 11, 0.28);
-  border-radius: 8px;
-  background: rgba(245, 158, 11, 0.08);
-  color: #fcd34d;
-  padding: 12px 14px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--color-text-soft);
+  padding-block: 4px;
   font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.disclaimer svg {
+  flex: none;
+  margin-top: 3px;
+  width: 15px;
+  color: var(--color-accent);
 }
 </style>
-

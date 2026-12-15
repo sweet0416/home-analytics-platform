@@ -81,28 +81,14 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.reveal-content {
-  opacity: 0;
-  transform: translate3d(0, var(--reveal-distance), 0) scale(0.985);
-  transition:
-    opacity var(--reveal-duration) ease,
-    transform var(--reveal-duration) cubic-bezier(0.22, 1, 0.36, 1);
-  transition-delay: var(--reveal-delay);
-  will-change: opacity, transform;
-}
-
-.reveal-content.is-visible,
-.reveal-content.is-disabled,
-.reveal-content:focus-within {
-  opacity: 1;
-  transform: translate3d(0, 0, 0) scale(1);
-}
-
-@media print, (prefers-reduced-motion: reduce) {
-  .reveal-content {
-    opacity: 1;
-    transform: none;
-    transition: none;
+/* Operational data should be visible even before an intersection event. */
+@media (prefers-reduced-motion: no-preference) {
+  .reveal-content.is-visible:not(.is-disabled) {
+    animation: settle 170ms ease-out;
   }
+}
+@keyframes settle {
+  from { opacity: .88; }
+  to { opacity: 1; }
 }
 </style>

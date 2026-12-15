@@ -2,7 +2,7 @@
   <div class="reports-page">
     <RevealContent as="section" class="page-header" :delay="20">
       <div>
-        <h1 class="page-title">Reports</h1>
+        <h1 class="page-title">基金日报</h1>
         <div class="page-subtitle">
           集中查看基金日报、历史快照、变化洞察和推送状态
         </div>

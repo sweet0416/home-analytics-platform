@@ -1,19 +1,24 @@
 <template>
-  <div>
-    <RevealContent as="section" class="page-header" :delay="20">
-      <div>
-        <h1 class="page-title">Fund</h1>
-        <div class="page-subtitle">ETF、QDII、资产配置和收益分析模块</div>
+  <div class="fund-overview">
+    <RevealContent as="header" class="page-header fund-heading" :delay="20">
+      <h1 class="page-title">基金总览</h1>
+      <div
+        v-if="navSchedulerStatus?.last_run"
+        class="auto-sync-status"
+        :class="{ warning: !navSchedulerStatus.last_run.skipped && navSchedulerStatus.last_run.status !== 'succeeded' }"
+      >
+        <strong>{{ lastSyncStatusText }}</strong>
+        <span>{{ lastSyncDetail }}</span>
       </div>
     </RevealContent>
 
-    <div class="grid metrics">
-      <MetricCard label="观察基金" :value="watchCountText" meta="关注池记录" :delay="80" />
-      <MetricCard label="高优先级" :value="highPriorityCountText" meta="优先级 1-2" :delay="120" />
-      <MetricCard label="净值记录" :value="navRecordCountText" :meta="latestNavMeta" :delay="160" />
-      <MetricCard label="持仓数量" :value="positionCountText" meta="已录入记录" :delay="200" />
-      <MetricCard label="浮盈亏" :value="formatMoney(summary?.unrealized_profit)" :meta="returnRateMeta" :delay="240" />
-      <MetricCard label="自动净值" :value="schedulerStatusText" :meta="schedulerNextRunMeta" :delay="250" />
+    <div class="grid metrics fund-metrics">
+      <MetricCard label="持仓浮盈亏" :value="formatMoney(summary?.unrealized_profit)" :meta="returnRateMeta" :delay="40" />
+      <MetricCard label="持仓数量" :value="positionCountText" meta="持仓记录" :delay="60" />
+      <MetricCard label="观察基金" :value="watchCountText" meta="观察池记录" :delay="80" />
+      <MetricCard label="高优先级" :value="highPriorityCountText" meta="优先级 1–2" :delay="100" />
+      <MetricCard label="净值记录" :value="navRecordCountText" :meta="latestNavMeta" :delay="120" />
+      <MetricCard label="自动净值" :value="schedulerStatusText" :meta="schedulerNextRunMeta" :delay="140" />
     </div>
 
     <RevealContent
@@ -34,21 +39,13 @@
       </el-button>
     </RevealContent>
 
-    <RevealContent
-      v-if="navSchedulerStatus?.last_run"
-      as="section"
-      class="auto-sync-status"
-      :delay="255"
-    >
-      <strong>{{ lastSyncStatusText }}</strong>
-      <span>{{ lastSyncDetail }}</span>
-    </RevealContent>
+    <FundSectionNav />
 
-    <RevealContent as="section" class="panel fund-panel" :delay="260">
+    <RevealContent id="fund-watchlist" as="section" class="panel fund-panel" :delay="260">
       <div class="panel-header">
         <div>
           <h2 class="panel-title">基金观察池</h2>
-          <span class="panel-meta">先记录想关注的基金，后续净值、估值和日报会从这里展开</span>
+          <span class="panel-meta">添加关注的基金，按优先级跟踪净值。</span>
         </div>
         <el-button
           :icon="Refresh"
@@ -162,11 +159,11 @@
       </div>
     </RevealContent>
 
-    <RevealContent as="section" class="panel fund-panel" :delay="280">
+    <RevealContent id="fund-nav" as="section" class="panel fund-panel" :delay="280">
       <div class="panel-header">
         <div>
           <h2 class="panel-title">净值记录</h2>
-          <span class="panel-meta">手动录入最新净值；如果已有对应持仓，会同步刷新当前净值和浮盈亏</span>
+          <span class="panel-meta">保存净值后，相关持仓的估值和浮盈亏会同步更新。</span>
         </div>
       </div>
       <div class="panel-body">
@@ -227,10 +224,10 @@
               <strong>{{ record.fund_name }}</strong>
               <small>{{ record.fund_code }} · {{ record.fund_type }}</small>
             </span>
-            <span>{{ record.nav_date }}</span>
-            <span>{{ formatNumber(record.unit_nav, 4) }}</span>
-            <span>{{ formatNullableNumber(record.accumulated_nav, 4) }}</span>
-            <span>{{ record.source }}</span>
+            <span data-field="日期">{{ record.nav_date }}</span>
+            <span data-field="单位净值">{{ formatNumber(record.unit_nav, 4) }}</span>
+            <span data-field="累计净值">{{ formatNullableNumber(record.accumulated_nav, 4) }}</span>
+            <span data-field="来源">{{ record.source }}</span>
             <span class="row-actions">
               <el-button
                 text
@@ -247,21 +244,21 @@
         <EmptyState
           v-else
           title="还没有净值记录"
-          description="先手动录入最新净值，后续会接入自动同步。"
+          description="输入基金代码后，可以自动获取最新净值，也可以手动录入。"
         />
       </div>
     </RevealContent>
 
     <FundNavTrend @synced="handleHistorySynced" />
 
-    <FundTradeSyncPanel @imported="handleTransactionChanged" />
+    <FundTradeSyncPanel id="fund-trades" @imported="handleTransactionChanged" />
     <FundTransactions @changed="handleTransactionChanged" />
 
-    <RevealContent as="section" class="panel fund-panel" :delay="300">
+    <RevealContent id="fund-positions" as="section" class="panel fund-panel" :delay="300">
       <div class="panel-header">
         <div>
           <h2 class="panel-title">录入持仓</h2>
-          <span class="panel-meta">先记录你的真实持仓，行情和净值后续再接入</span>
+          <span class="panel-meta">按账户记录持有份额、成本和目标占比。</span>
         </div>
       </div>
       <div class="panel-body">
@@ -381,12 +378,12 @@
               <strong>{{ position.fund_name }}</strong>
               <small>{{ position.fund_code }} · {{ position.account_name }}</small>
             </span>
-            <span>{{ position.fund_type }}</span>
-            <span>{{ formatNumber(position.shares, 4) }}</span>
-            <span>{{ formatMoney(position.total_cost) }}</span>
-            <span>{{ formatMoney(position.current_value) }}</span>
-            <span>{{ formatPercent(position.target_weight) }}</span>
-            <span :class="profitClass(position.unrealized_profit)">
+            <span data-field="类型">{{ position.fund_type }}</span>
+            <span data-field="份额">{{ formatNumber(position.shares, 4) }}</span>
+            <span data-field="成本">{{ formatMoney(position.total_cost) }}</span>
+            <span data-field="当前估值">{{ formatMoney(position.current_value) }}</span>
+            <span data-field="目标占比">{{ formatPercent(position.target_weight) }}</span>
+            <span data-field="浮盈亏" :class="profitClass(position.unrealized_profit)">
               {{ formatMoney(position.unrealized_profit) }}
             </span>
             <span class="row-actions">
@@ -420,15 +417,15 @@
 
     <FundCashFlowPerformance :refresh-key="cashFlowPerformanceRefreshKey" />
 
-    <FundAllocation :refresh-key="allocationRefreshKey" />
+    <FundAllocation id="fund-allocation" :refresh-key="allocationRefreshKey" />
 
     <FundLookthrough :refresh-key="allocationRefreshKey" />
 
-    <FundPortfolioPerformance :refresh-key="holdingRiskRefreshKey" />
+    <FundPortfolioPerformance id="fund-performance" :refresh-key="holdingRiskRefreshKey" />
 
     <FundPortfolioBenchmark :refresh-key="holdingRiskRefreshKey" />
 
-    <FundHoldingCorrelation :refresh-key="holdingRiskRefreshKey" />
+    <FundHoldingCorrelation id="fund-risk" :refresh-key="holdingRiskRefreshKey" />
 
     <FundRiskContribution :refresh-key="holdingRiskRefreshKey" />
 
@@ -437,7 +434,7 @@
       @synced="handleHistorySynced"
     />
 
-    <FundDailyReport :refresh-key="dailyReportRefreshKey" />
+    <FundDailyReport id="fund-daily" :refresh-key="dailyReportRefreshKey" />
 
     <RevealContent as="section" class="panel fund-panel" :delay="380">
       <div class="panel-header">
@@ -473,6 +470,7 @@ import { downloadApiFile } from '@/api/client';
 import EmptyState from '@/components/common/EmptyState.vue';
 import RevealContent from '@/components/common/RevealContent.vue';
 import MetricCard from '@/components/metric/MetricCard.vue';
+import FundSectionNav from './FundSectionNav.vue';
 import FundAccountHoldings from '@/plugins/fund/components/FundAccountHoldings.vue';
 import FundAllocation from '@/plugins/fund/components/FundAllocation.vue';
 import FundCashFlowPerformance from '@/plugins/fund/components/FundCashFlowPerformance.vue';
@@ -1100,7 +1098,7 @@ function editWatchItem(item: FundWatchlistItem): void {
     tags: item.tags,
     note: item.note,
   };
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  document.getElementById('fund-watchlist')?.scrollIntoView();
 }
 
 async function removeWatchItem(item: FundWatchlistItem): Promise<void> {
@@ -1184,7 +1182,7 @@ function editPosition(position: FundPosition): void {
     tags: position.tags,
     note: position.note,
   };
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  document.getElementById('fund-positions')?.scrollIntoView();
 }
 
 async function removePosition(position: FundPosition): Promise<void> {
@@ -1252,17 +1250,65 @@ function downloadPositions(): void {
 </script>
 
 <style scoped>
+.fund-overview {
+  --fund-nav-height: 48px;
+}
+
+/* The root scroll padding already accounts for the main toolbar. */
+.fund-overview > [id^='fund-'],
+.fund-overview :deep(:is(input, textarea, button, [tabindex])) {
+  scroll-margin-top: var(--fund-nav-height);
+}
+
+/* Transformed sections shift the target of a jump, particularly on long tables. */
+.fund-overview > .reveal-content.panel {
+  transform: none;
+  will-change: auto;
+  transition-delay: 0ms;
+  transition-duration: 150ms;
+}
+
+.fund-heading {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.fund-overview .fund-metrics {
+  grid-template-columns: minmax(0, 1.5fr) repeat(4, minmax(0, 1fr)) minmax(0, 1.4fr);
+  gap: 12px;
+}
+
+.fund-metrics :deep(.metric-value) {
+  font-size: clamp(20px, 1.52vw, 26px);
+  overflow-wrap: anywhere;
+}
+
+.fund-metrics > :first-child :deep(.metric-value) {
+  color: var(--color-accent);
+}
+
+.fund-overview > .sync-panel {
+  margin-top: 16px;
+  background: var(--color-card);
+  border-color: var(--color-border-soft);
+  border-radius: var(--radius-card);
+}
+
 .fund-panel {
   margin-top: 16px;
 }
 
+.watchlist-form + .empty-state,
+.nav-form + .empty-state {
+  margin-top: 16px;
+}
+
 .auto-sync-status {
-  align-items: center;
-  border-block: 1px solid rgba(148, 163, 184, 0.14);
-  display: flex;
-  gap: 12px;
-  margin-top: 12px;
-  padding: 10px 2px;
+  display: grid;
+  justify-items: end;
+  gap: 3px;
+  font-variant-numeric: tabular-nums;
 }
 
 .overview-load-state {
@@ -1277,8 +1323,12 @@ function downloadPositions(): void {
 }
 
 .auto-sync-status strong {
-  color: #34d399;
+  color: var(--color-text-soft);
   font-size: 13px;
+}
+
+.auto-sync-status.warning strong {
+  color: var(--color-accent);
 }
 
 .auto-sync-status span {
@@ -1308,7 +1358,9 @@ function downloadPositions(): void {
 }
 
 .position-form .el-date-editor,
-.nav-form .el-date-editor {
+.nav-form .el-date-editor,
+.fund-panel .el-input-number {
+  min-width: 0;
   width: 100%;
 }
 
@@ -1319,16 +1371,17 @@ function downloadPositions(): void {
   font-size: 12px;
 }
 
-.position-form .wide,
-.nav-form .wide,
-.watchlist-form .wide {
+.position-form label.wide,
+.nav-form label.wide,
+.watchlist-form label.wide {
   grid-column: span 2;
 }
 
 .edit-banner {
-  border: 1px solid rgba(56, 189, 248, 0.28);
+  grid-column: 1 / -1;
+  border: 1px solid var(--color-border-soft);
   border-radius: 8px;
-  color: #7dd3fc;
+  color: var(--color-primary);
   font-size: 13px;
   padding: 10px 12px;
 }
@@ -1343,6 +1396,10 @@ function downloadPositions(): void {
   min-width: 0;
 }
 
+.form-actions .el-button + .el-button {
+  margin-left: 0;
+}
+
 .watchlist-grid {
   display: grid;
   gap: 10px;
@@ -1351,12 +1408,13 @@ function downloadPositions(): void {
 }
 
 .watch-card {
-  background: rgba(15, 23, 42, 0.32);
-  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-soft);
   border-radius: 8px;
   display: grid;
   gap: 10px;
   padding: 13px;
+  overflow-wrap: anywhere;
 }
 
 .watch-card-head,
@@ -1388,15 +1446,19 @@ function downloadPositions(): void {
 
 .watch-meta {
   justify-content: flex-start;
+  flex-wrap: wrap;
 }
 
 .watch-meta span,
 .priority-pill {
-  border: 1px solid rgba(56, 189, 248, 0.26);
-  border-radius: 999px;
-  color: #7dd3fc;
+  color: var(--color-muted);
   font-size: 12px;
-  padding: 4px 8px;
+}
+
+.priority-pill {
+  color: var(--color-accent);
+  font-weight: 650;
+  white-space: nowrap;
 }
 
 .position-table {
@@ -1422,7 +1484,7 @@ function downloadPositions(): void {
 
 .nav-row {
   align-items: center;
-  border: 1px solid rgba(148, 163, 184, 0.12);
+  border: 1px solid var(--color-border-soft);
   border-radius: 8px;
   display: grid;
   gap: 12px;
@@ -1448,11 +1510,11 @@ function downloadPositions(): void {
 
 .position-row {
   align-items: center;
-  border: 1px solid rgba(148, 163, 184, 0.12);
+  border: 1px solid var(--color-border-soft);
   border-radius: 8px;
   display: grid;
   gap: 12px;
-  grid-template-columns: 1.5fr 0.65fr repeat(5, 0.8fr) 0.95fr;
+  grid-template-columns: 1.5fr 0.65fr repeat(5, 0.8fr) 104px;
   padding: 11px 12px;
 }
 
@@ -1473,7 +1535,7 @@ function downloadPositions(): void {
 }
 
 .table-head {
-  background: rgba(15, 23, 42, 0.45);
+  background: var(--color-surface);
   font-weight: 700;
 }
 
@@ -1491,6 +1553,16 @@ function downloadPositions(): void {
   gap: 6px;
 }
 
+.nav-row > span,
+.position-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.row-actions .el-button + .el-button {
+  margin-left: 0;
+}
+
 .fund-roadmap {
   display: grid;
   gap: 10px;
@@ -1498,8 +1570,8 @@ function downloadPositions(): void {
 
 .roadmap-item {
   align-items: center;
-  background: rgba(15, 23, 42, 0.32);
-  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-soft);
   border-radius: 8px;
   display: flex;
   gap: 14px;
@@ -1522,9 +1594,7 @@ function downloadPositions(): void {
 }
 
 .status-pill {
-  border: 1px solid rgba(56, 189, 248, 0.34);
-  border-radius: 999px;
-  color: #7dd3fc;
+  color: var(--color-primary);
   flex: 0 0 auto;
   font-size: 12px;
   padding: 4px 9px;
@@ -1532,6 +1602,12 @@ function downloadPositions(): void {
 
 .fund-error {
   color: #fca5a5;
+}
+
+@media (max-width: 1380px) {
+  .fund-overview .fund-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 1200px) {
@@ -1546,22 +1622,69 @@ function downloadPositions(): void {
   }
 }
 
-@media (max-width: 720px) {
-  .position-form,
-  .nav-form,
-  .watchlist-form {
-    grid-template-columns: 1fr;
+@media (max-width: 1060px) {
+  .nav-row,
+  .position-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    background: var(--color-surface);
+    gap: 10px;
+    padding: 14px;
   }
 
-  .position-form .wide,
-  .nav-form .wide,
-  .watchlist-form .wide {
-    grid-column: auto;
+  .nav-row.table-head,
+  .position-row.table-head {
+    display: none;
   }
-  .auto-sync-status {
+
+  .nav-row > span:first-child,
+  .position-row > span:first-child,
+  .row-actions {
+    grid-column: 1 / -1;
+  }
+
+  [data-field]::before {
+    content: attr(data-field);
+    display: block;
+    font-size: 12px;
+    color: var(--color-muted);
+    margin-bottom: 2px;
+  }
+
+  .nav-row [data-field],
+  .position-row [data-field]:not(.positive, .negative) {
+    color: var(--color-text);
+  }
+
+  .row-actions {
+    border-top: 1px solid var(--color-border-soft);
+    padding-top: 8px;
+    justify-content: flex-end;
+  }
+}
+
+@media (max-width: 720px) {
+  .fund-heading {
     align-items: flex-start;
     flex-direction: column;
-    gap: 4px;
+  }
+
+  .fund-overview .fund-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .fund-metrics > .metric-card {
+    padding: 12px 14px;
+  }
+
+  .auto-sync-status {
+    justify-items: start;
+  }
+
+  .fund-panel .panel-header {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 10px;
   }
 
   .position-sort {
@@ -1574,11 +1697,6 @@ function downloadPositions(): void {
     width: auto;
   }
 
-  .nav-row,
-  .position-row {
-    grid-template-columns: 1fr;
-  }
-
   .form-actions {
     justify-content: flex-start;
   }
@@ -1586,6 +1704,28 @@ function downloadPositions(): void {
   .roadmap-item {
     align-items: flex-start;
     flex-direction: column;
+  }
+}
+
+@media (max-width: 480px) {
+  .position-form,
+  .nav-form {
+    grid-template-columns: 1fr;
+  }
+
+  .position-form label.wide,
+  .nav-form label.wide {
+    grid-column: auto;
+  }
+}
+
+@media (max-width: 360px) {
+  .watchlist-form {
+    grid-template-columns: 1fr;
+  }
+
+  .watchlist-form label.wide {
+    grid-column: auto;
   }
 }
 </style>

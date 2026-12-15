@@ -17,7 +17,7 @@
         <h2 class="panel-title">体检参数</h2>
         <span class="panel-meta">结果用于观察随机序列特征，不用于预测</span>
       </div>
-      <div class="diagnostic-form">
+      <div class="panel-body diagnostic-form">
         <label>
           样本期数
           <el-input-number v-model="limit" :min="50" :max="2000" :step="50" />
