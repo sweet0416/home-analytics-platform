@@ -1276,11 +1276,22 @@ function downloadPositions(): void {
 
 .fund-overview .fund-metrics {
   grid-template-columns: minmax(0, 1.5fr) repeat(4, minmax(0, 1fr)) minmax(0, 1.4fr);
-  gap: 12px;
+  gap: 1px;
+  background: var(--color-border-soft);
+  border: 1px solid var(--color-border-soft);
+  border-radius: var(--hap-radius-panel);
+  overflow: hidden;
+}
+
+.fund-overview .fund-metrics > .metric-card {
+  background: var(--color-card);
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .fund-metrics :deep(.metric-value) {
-  font-size: clamp(20px, 1.52vw, 26px);
+  font-size: clamp(20px, 1.8vw, 30px);
   overflow-wrap: anywhere;
 }
 
@@ -1670,7 +1681,6 @@ function downloadPositions(): void {
 
   .fund-overview .fund-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
   }
 
   .fund-metrics > .metric-card {

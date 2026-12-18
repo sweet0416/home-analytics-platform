@@ -2,8 +2,10 @@
   <div class="home-overview">
     <header class="home-banner">
       <img src="@/assets/brand/lake.webp" alt="" fetchpriority="high" />
-      <h1>{{ greeting }}<span>。</span></h1>
-      <div class="today"><time :datetime="time">{{ time }}</time>{{ day }}</div>
+      <div class="today">
+        <time :datetime="time">{{ time }}</time>
+        <div><h1>{{ greeting }}<span>。</span></h1>{{ day }}</div>
+      </div>
       <dl class="home-services" aria-label="平台服务">
         <div v-for="service in services" :key="service.label">
           <dt>{{ service.label }}</dt>
@@ -29,6 +31,9 @@
           <div class="host-info">
             <h3>{{ host.label }}</h3>
             <p>{{ host.detail }}</p>
+            <div v-if="host.runningPercent != null" class="running-track" aria-hidden="true">
+              <div :style="{ width: host.runningPercent + '%' }" />
+            </div>
           </div>
           <span :class="['home-state', host.tone]"><i aria-hidden="true" />{{ host.text }}</span>
           <ArrowRight class="next" aria-hidden="true" />
@@ -133,10 +138,13 @@ const hosts = computed(() => {
   }
   return [{
     icon: Box, label: 'Docker', path: '/docker', ...health(docker),
+    runningPercent: docker?.configured && docker.reachable && docker.containers > 0
+      ? Math.min(100, Math.max(0, 100 * docker.running / docker.containers)) : null,
     detail: docker?.configured && docker.reachable
       ? '运行中 ' + docker.running + ' / ' + docker.containers + ' 个容器' : '容器、镜像与数据卷',
   }, {
     icon: Monitor, label: 'Proxmox VE', path: '/pve', ...health(pve),
+    runningPercent: null,
     detail: pve?.configured && pve.reachable && pve.pve_version ? 'PVE ' + pve.pve_version : '节点、虚拟机与存储',
   }];
 });
