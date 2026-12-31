@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config.settings import get_settings
 from app.core.database.session import SessionLocal, get_db
+from app.plugins.lottery.application import backfill
 from app.plugins.lottery.application.notification import MANUAL_TRIGGER, DltNotificationService
 from app.plugins.lottery.application.replay_service import LotteryReplayService
 from app.plugins.lottery.application.services import LotteryService
@@ -88,17 +89,9 @@ def _update_sensitivity_job(job_id: str, **updates: object) -> None:
         _SENSITIVITY_JOBS[job_id] = current
 
 
-def _run_backfill_task(payload: LotteryBackfillRequest) -> None:
-    db = SessionLocal()
-    try:
-        LotteryService(db).backfill_draws(
-            start_page=payload.start_page,
-            page_count=payload.page_count,
-            page_size=payload.page_size,
-            force=payload.force,
-        )
-    finally:
-        db.close()
+def _run_backfill_task(job_id: int) -> None:
+    with SessionLocal() as db:
+        LotteryService(db).run_backfill_job(job_id)
 
 
 def _run_sensitivity_task(job_id: str, payload: LotterySensitivityRequest) -> None:
@@ -678,19 +671,9 @@ def start_backfill_draws(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> ApiResponse[LotteryBackfillJobRead]:
-    service = LotteryService(db)
-    with service.available_sync_slot():
-        background_tasks.add_task(_run_backfill_task, payload)
-    return ok(
-        {
-            "status": "queued",
-            "message": "\u5386\u53f2\u56de\u586b\u5df2\u5728\u540e\u53f0\u5f00\u59cb\uff0c\u9875\u9762\u4f1a\u81ea\u52a8\u5237\u65b0\u8fdb\u5ea6\u3002",
-            "start_page": payload.start_page,
-            "page_count": payload.page_count,
-            "page_size": payload.page_size,
-            "force": payload.force,
-        }
-    )
+    job = LotteryService(db).queue_backfill(**payload.model_dump())
+    background_tasks.add_task(_run_backfill_task, job["job_id"])
+    return ok(job)
 
 
 @router.get("/sync/latest", response_model=ApiResponse[LotterySyncRunRead])
@@ -700,7 +683,10 @@ def get_latest_sync_run(db: Session = Depends(get_db)) -> ApiResponse[LotterySyn
 
 
 @router.get("/sync/status", response_model=ApiResponse[LotterySyncStatusRead])
-def get_sync_status(db: Session = Depends(get_db)) -> ApiResponse[LotterySyncStatusRead]:
+def get_sync_status(
+    db: Session = Depends(get_db),
+    backfill_job_id: int | None = Query(default=None, ge=1),
+) -> ApiResponse[LotterySyncStatusRead]:
     service = LotteryService(db)
     latest_run: dict[str, object] | None
     try:
@@ -710,7 +696,14 @@ def get_sync_status(db: Session = Depends(get_db)) -> ApiResponse[LotterySyncSta
             raise
         latest_run = None
 
-    return ok({**get_lottery_scheduler_status(), "latest_run": latest_run})
+    job = service.repository.get_backfill_job(backfill_job_id)
+    if backfill_job_id is not None and job is None:
+        raise AppError(ErrorCode.not_found, "找不到该回填批次。", 404)
+    return ok({
+        **get_lottery_scheduler_status(),
+        "latest_run": latest_run,
+        "backfill_job": backfill.describe(job) if job is not None else None,
+    })
 
 
 @router.get("/sync/runs", response_model=ApiResponse[LotterySyncRunPageRead])

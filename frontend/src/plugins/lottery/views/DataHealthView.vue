@@ -147,15 +147,15 @@
           </div>
           <el-checkbox v-model="backfillForce">覆盖更新</el-checkbox>
           <el-button type="primary" plain :loading="lottery.syncing || polling" @click="handleBackfill">
-            后台回填
+            {{ lottery.hasRunningBackfill && !polling ? '继续查看进度' : '后台回填' }}
           </el-button>
         </div>
-        <div class="backfill-summary">{{ backfillSummary }}</div>
-        <div v-if="backfillProgressText" class="backfill-progress">
-          <span>{{ backfillProgressText }}</span>
-          <el-tag v-if="backfillProgressTag" :type="backfillProgressTag" effect="dark">
-            {{ backfillProgressStatus }}
-          </el-tag>
+        <div class="backfill-summary" role="status">
+          {{ batch?.message ?? '历史回填用于补齐更早年份的开奖数据。' }}
+        </div>
+        <div v-if="batch" class="backfill-progress">
+          <span>{{ batch.detail }}</span>
+          <el-tag :type="batch.tag" effect="dark">{{ batch.label }}</el-tag>
         </div>
       </div>
     </section>
@@ -263,6 +263,7 @@ import type { LotterySyncRun, LotterySyncRunDetail } from '@/plugins/lottery/api
 import DltModuleNav from '@/plugins/lottery/components/DltModuleNav.vue';
 import { lotterySyncSourceLabel } from '@/plugins/lottery/sourceLabels';
 import { useLotteryStore } from '@/plugins/lottery/store';
+import { backfillProgress } from '@/plugins/lottery/backfillProgress';
 import { useBackfillPolling } from '@/plugins/lottery/useBackfillPolling';
 
 const lottery = useLotteryStore();
@@ -271,8 +272,8 @@ const backfillPageCount = ref(5);
 const backfillPageSize = ref(100);
 const backfillForce = ref(false);
 const repairingStages = ref(false);
-const { start: startPolling, polling } = useBackfillPolling(refreshProgress, () => {
-  lottery.syncError = '回填进度读取失败，请刷新页面重试。';
+const { start: startPolling, polling } = useBackfillPolling(() => lottery.refreshBackfill(), () => {
+  lottery.syncError = '回填进度读取失败，请重新查看进度或刷新页面。';
 });
 
 const drawTotal = computed(() => String(lottery.draws?.pagination.total ?? '--'));
@@ -357,30 +358,7 @@ const syncChangeSummary = computed(() => {
   if (!run) return '--';
   return `${run.inserted_count} / ${run.updated_count} / ${run.skipped_count}`;
 });
-const latestBackfillTask = computed(
-  () => lottery.syncRuns?.items.find((run) => run.sync_type === 'backfill') ?? null,
-);
-const backfillSummary = computed(() => {
-  if (lottery.latestBackfillJob) return lottery.latestBackfillJob.message;
-  return '后台回填用于补齐更早年份数据，任务开始后可留在本页查看进度。';
-});
-const backfillProgressText = computed(() => {
-  const task = latestBackfillTask.value;
-  if (!task && lottery.latestBackfillJob) {
-    return `后台任务已排队：从第 ${lottery.latestBackfillJob.start_page} 页开始，计划执行 ${lottery.latestBackfillJob.page_count} 页。`;
-  }
-  if (!task) return '';
-  const page = task.requested_page ? `第 ${task.requested_page} 页` : '回填页';
-  return `最近回填任务 #${task.run_id} · ${page} · 新增 ${task.inserted_count} / 更新 ${task.updated_count} / 跳过 ${task.skipped_count}`;
-});
-const backfillProgressStatus = computed(() => {
-  const status = latestBackfillTask.value?.status;
-  if (!status && lottery.latestBackfillJob) return '已排队';
-  return syncStatusLabel(status ?? '');
-});
-const backfillProgressTag = computed((): 'success' | 'warning' | 'danger' | 'info' | '' =>
-  syncTagType(latestBackfillTask.value?.status ?? (lottery.latestBackfillJob ? 'queued' : '')),
-);
+const batch = computed(() => backfillProgress(lottery.latestBackfillJob));
 
 async function handleSync(): Promise<void> {
   await lottery.syncNow();

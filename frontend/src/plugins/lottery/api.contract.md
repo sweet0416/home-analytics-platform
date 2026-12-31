@@ -71,9 +71,15 @@ GET /api/v1/lottery/dlt/analysis/replay/sensitivity/jobs/{job_id}
 POST /api/v1/lottery/dlt/sync
 POST /api/v1/lottery/dlt/sync/backfill
 POST /api/v1/lottery/dlt/sync/backfill/start
+  returns: queued batch with job_id, requested range, executed_pages and committed totals
+  conflict: 409 while another batch is queued or running
 GET /api/v1/lottery/dlt/sync/latest
-GET /api/v1/lottery/dlt/sync/status
+GET /api/v1/lottery/dlt/sync/status?backfill_job_id
+  backfill_job: latest batch by default, or the specific job when an ID is supplied
+  active: queued, running
+  terminal: success, partial_success, failed
 GET /api/v1/lottery/dlt/sync/runs
+  individual page history only. Rolled-back actions are failures, not committed changes.
 GET /api/v1/lottery/dlt/disclaimer
 ```
 

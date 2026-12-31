@@ -171,6 +171,12 @@ class LotteryBackfillRunRead(BaseModel):
 
 
 class LotteryBackfillJobRead(BaseModel):
+    job_id: int
+    executed_pages: int
+    inserted_count: int
+    updated_count: int
+    skipped_count: int
+    failed_count: int
     status: str
     message: str
     start_page: int
@@ -180,6 +186,7 @@ class LotteryBackfillJobRead(BaseModel):
 
 
 class LotterySyncStatusRead(BaseModel):
+    backfill_job: LotteryBackfillJobRead | None = None
     enabled: bool
     running: bool
     cron: str

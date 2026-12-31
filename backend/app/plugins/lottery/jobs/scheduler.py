@@ -1,3 +1,5 @@
+from time import sleep
+
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from loguru import logger
@@ -8,6 +10,8 @@ from app.core.database.session import SessionLocal
 from app.plugins.lottery.application.notification import SCHEDULED_TRIGGER, DltNotificationService
 from app.plugins.lottery.application.services import LotteryService
 from app.plugins.lottery.domain.sync import DrawSyncCommand
+from app.shared.exceptions.base import AppError
+from app.shared.exceptions.codes import ErrorCode
 
 _scheduler: BackgroundScheduler | None = None
 
@@ -62,6 +66,21 @@ def get_lottery_scheduler_status() -> dict[str, object]:
     }
 
 
+def _sync_when_available(service: LotteryService, command: DrawSyncCommand) -> dict[str, object]:
+    # Only a guard conflict before the page starts is retryable. Release the
+    # read transaction while a concurrent backfill finishes its current page.
+    for delay in (2, 4, 8, 15, 30, 60):
+        try:
+            return service.sync_draws(command)
+        except AppError as exc:
+            if exc.code != ErrorCode.lottery_sync_already_running:
+                raise
+            service.repository.db.rollback()
+            logger.info("DLT sync slot busy, retrying scheduled draw in {}s", delay)
+            sleep(delay)
+    return service.sync_draws(command)
+
+
 @guarded_job
 def _run_scheduled_dlt_sync() -> None:
     settings = get_settings()
@@ -69,7 +88,8 @@ def _run_scheduled_dlt_sync() -> None:
     try:
         logger.info("Starting scheduled DLT draw sync.")
         service = LotteryService(db)
-        result = service.sync_draws(
+        result = _sync_when_available(
+            service,
             DrawSyncCommand(
                 sync_type="scheduled",
                 page=1,

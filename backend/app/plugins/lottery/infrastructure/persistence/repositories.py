@@ -1,5 +1,5 @@
 import json
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from sqlalchemy import Select, func, or_, select, update
@@ -19,6 +19,8 @@ from app.plugins.lottery.infrastructure.persistence.models import (
     LotterySavedCombinationModel,
     LotterySyncRunModel,
 )
+
+BACKFILL_JOB = 'backfill_job'
 
 DLT_RULE_ISSUE_RANGES: tuple[tuple[str, str | None, str | None], ...] = (
     ("dlt-before-2019-official", None, "19018"),
@@ -491,9 +493,36 @@ class LotteryRepository:
             .limit(1)
         )
 
+    def get_backfill_job(self, job_id: int | None = None) -> LotterySyncRunModel | None:
+        query = select(LotterySyncRunModel).where(
+            LotterySyncRunModel.game_code == DLT_GAME_CODE,
+            LotterySyncRunModel.sync_type == BACKFILL_JOB,
+        )
+        if job_id is not None:
+            query = query.where(LotterySyncRunModel.id == job_id)
+        return self.db.scalar(query.order_by(LotterySyncRunModel.id.desc()).limit(1))
+
+    def claim_backfill_job(self, job_id: int, stale_after: timedelta) -> bool:
+        now = utcnow()
+        claimed = self.db.execute(
+            update(LotterySyncRunModel)
+            .where(
+                LotterySyncRunModel.id == job_id,
+                LotterySyncRunModel.game_code == DLT_GAME_CODE,
+                LotterySyncRunModel.sync_type == BACKFILL_JOB,
+                LotterySyncRunModel.status == "queued",
+                LotterySyncRunModel.updated_at > now - stale_after,
+            )
+            .values(status="running", updated_at=now)
+        )
+        self.db.commit()
+        return claimed.rowcount == 1
+
     def has_running_sync(self, game_code: str = DLT_GAME_CODE, *, excluding_guard: str | None = None) -> bool:
         query = select(LotterySyncRunModel.id).where(
-            LotterySyncRunModel.game_code == game_code, LotterySyncRunModel.status == "running"
+            LotterySyncRunModel.game_code == game_code,
+            LotterySyncRunModel.sync_type != BACKFILL_JOB,
+            LotterySyncRunModel.status == "running",
         )
         if excluding_guard is not None:
             query = query.where(
@@ -585,7 +614,10 @@ class LotteryRepository:
     def get_latest_sync_run(self, game_code: str = DLT_GAME_CODE) -> LotterySyncRunModel | None:
         return self.db.scalar(
             select(LotterySyncRunModel)
-            .where(LotterySyncRunModel.game_code == game_code)
+            .where(
+                LotterySyncRunModel.game_code == game_code,
+                LotterySyncRunModel.sync_type != BACKFILL_JOB,
+            )
             .order_by(LotterySyncRunModel.started_at.desc())
             .limit(1)
         )
@@ -600,7 +632,8 @@ class LotteryRepository:
         sync_type: str | None = None,
     ) -> tuple[list[LotterySyncRunModel], int]:
         base_statement: Select[tuple[LotterySyncRunModel]] = select(LotterySyncRunModel).where(
-            LotterySyncRunModel.game_code == game_code
+            LotterySyncRunModel.game_code == game_code,
+            LotterySyncRunModel.sync_type != BACKFILL_JOB,
         )
         if status is not None:
             base_statement = base_statement.where(LotterySyncRunModel.status == status)

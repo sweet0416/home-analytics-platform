@@ -191,7 +191,13 @@ export interface LotteryBackfillRun {
 }
 
 export interface LotteryBackfillJob {
-  status: string;
+  job_id: number;
+  executed_pages: number;
+  inserted_count: number;
+  updated_count: number;
+  skipped_count: number;
+  failed_count: number;
+  status: 'queued' | 'running' | 'success' | 'partial_success' | 'failed';
   message: string;
   start_page: number;
   page_count: number;
@@ -200,6 +206,7 @@ export interface LotteryBackfillJob {
 }
 
 export interface LotterySyncStatus {
+  backfill_job: LotteryBackfillJob | null;
   enabled: boolean;
   running: boolean;
   cron: string;
@@ -1073,8 +1080,9 @@ export function fetchSyncRuns(page = 1, pageSize = 10): Promise<SyncRunPage> {
   return getApiData<SyncRunPage>(`/lottery/dlt/sync/runs?page=${page}&page_size=${pageSize}`);
 }
 
-export function fetchSyncStatus(): Promise<LotterySyncStatus> {
-  return getApiData<LotterySyncStatus>('/lottery/dlt/sync/status');
+export function fetchSyncStatus(jobId?: number): Promise<LotterySyncStatus> {
+  const query = jobId === undefined ? '' : '?backfill_job_id=' + jobId;
+  return getApiData<LotterySyncStatus>('/lottery/dlt/sync/status' + query);
 }
 
 export function fetchBasicStatistics(

@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia';
+import { isBackfillActive } from './backfillProgress';
 
 import {
   analyzeCombinationCoverage as analyzeCombinationCoverageRequest,
@@ -41,7 +42,6 @@ import {
   type LotteryDantuoRequest,
   type LotteryBackfillJob,
   type LotteryBackfillRequest,
-  type LotteryBackfillRun,
   type LotteryBasicStatistics,
   type LotteryCombinationCoverageAnalysis,
   type LotteryCoverageRequest,
@@ -98,7 +98,7 @@ export const useLotteryStore = defineStore('lottery', {
     combinationCoverage: null as LotteryCombinationCoverageAnalysis | null,
     dantuo: null as LotteryDantuoAnalysis | null,
     backtest: null as LotteryBacktestAnalysis | null,
-    latestBackfillRun: null as LotteryBackfillRun | null,
+    syncRead: 0,
     latestBackfillJob: null as LotteryBackfillJob | null,
     disclaimer: '',
     loading: false,
@@ -107,8 +107,7 @@ export const useLotteryStore = defineStore('lottery', {
     syncError: '',
   }),
   getters: {
-    hasRunningBackfill: (state): boolean =>
-      state.syncRuns?.items.some(run => run.sync_type === 'backfill' && run.status === 'running') ?? false,
+    hasRunningBackfill: (state): boolean => isBackfillActive(state.latestBackfillJob),
   },
   actions: {
     async loadOverview(): Promise<void> {
@@ -149,9 +148,16 @@ export const useLotteryStore = defineStore('lottery', {
       this.dataStageReport = result.stage_report;
       return result.repaired_count;
     },
-    async loadSyncState(): Promise<void> {
+    async loadSyncState(jobId?: number): Promise<void> {
+      const read = ++this.syncRead;
       this.syncError = '';
-      const [status, runs] = await Promise.allSettled([fetchSyncStatus(), fetchSyncRuns()]);
+      const [status, runs] = await Promise.allSettled([fetchSyncStatus(jobId), fetchSyncRuns()]);
+      if (read !== this.syncRead) return;
+      if (jobId !== undefined &&
+          (status.status === 'rejected' || status.value.backfill_job?.job_id !== jobId)) {
+        throw new Error('无法确认当前回填批次的进度。');
+      }
+      if (status.status === 'fulfilled') this.latestBackfillJob = status.value.backfill_job ?? null;
       this.syncStatus = status.status === 'fulfilled' ? status.value : null;
       this.syncRuns = runs.status === 'fulfilled' ? runs.value : null;
       this.latestSyncRun = this.syncStatus?.latest_run ?? this.syncRuns?.items[0] ?? null;
@@ -285,27 +291,33 @@ export const useLotteryStore = defineStore('lottery', {
       this.backtest = await backtestNumbersRequest(payload);
     },
     async backfill(payload: LotteryBackfillRequest): Promise<boolean> {
-      let accepted = false;
+      if (this.syncing) return false;
+      if (this.hasRunningBackfill) return true;
       this.syncing = true;
       this.syncError = '';
       try {
-        this.latestBackfillJob = await startBackfill(payload);
-        accepted = true;
-        await Promise.all([
-          this.loadDraws(),
-          this.loadDrawCoverage(),
-          this.loadDataStageReport(),
-          this.loadSyncState(),
-          this.loadStatistics(),
-          this.loadOmissionStatistics(),
-          this.loadSamePeriod(),
-        ]);
-      } catch (error) {
-        this.syncError = error instanceof Error ? error.message : 'Failed to backfill lottery draws';
+        const job = await startBackfill(payload);
+        ++this.syncRead; // A status read started before admission must not replace this batch.
+        this.latestBackfillJob = job;
+        return true;
+      } catch {
+        // An admission response may be lost even though the server started the batch.
+        await this.loadSyncState();
+        if (this.hasRunningBackfill) return true;
+        this.syncError = '未能确认回填任务已启动，请检查同步状态后再试。';
+        return false;
       } finally {
         this.syncing = false;
       }
-      return accepted;
+    },
+    async refreshBackfill(): Promise<boolean> {
+      await this.loadSyncState(this.latestBackfillJob?.job_id);
+      if (this.hasRunningBackfill) return true;
+      await Promise.all([
+        this.loadDraws(), this.loadDrawCoverage(), this.loadDataStageReport(),
+        this.loadStatistics(), this.loadOmissionStatistics(), this.loadSamePeriod(),
+      ]);
+      return false;
     },
     async syncNow(): Promise<void> {
       this.syncing = true;

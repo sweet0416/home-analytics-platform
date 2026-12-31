@@ -174,15 +174,15 @@
             :loading="lottery.syncing || polling"
             @click="handleBackfill"
           >
-            历史回填
+            {{ lottery.hasRunningBackfill && !polling ? '继续查看进度' : '历史回填' }}
           </el-button>
         </div>
-        <div class="backfill-summary">{{ backfillSummary }}</div>
-        <div v-if="backfillProgressText" class="backfill-progress">
-          <span>{{ backfillProgressText }}</span>
-          <el-tag v-if="backfillProgressTag" :type="backfillProgressTag" effect="dark">
-            {{ backfillProgressStatus }}
-          </el-tag>
+        <div class="backfill-summary" role="status">
+          {{ batch?.message ?? '历史回填用于补齐更早年份的开奖数据。' }}
+        </div>
+        <div v-if="batch" class="backfill-progress">
+          <span>{{ batch.detail }}</span>
+          <el-tag :type="batch.tag" effect="dark">{{ batch.label }}</el-tag>
         </div>
       </div>
     </section>
@@ -229,6 +229,7 @@ import LotteryBall from '@/plugins/lottery/components/LotteryBall.vue';
 import { calculateNextDltDraw, drawScheduleLabel, formatDrawTime, formatCountdown } from '@/plugins/lottery/drawSchedule';
 import { lotterySyncSourceLabel } from '@/plugins/lottery/sourceLabels';
 import { useLotteryStore } from '@/plugins/lottery/store';
+import { backfillProgress } from '@/plugins/lottery/backfillProgress';
 import { useBackfillPolling } from '@/plugins/lottery/useBackfillPolling';
 
 const lottery = useLotteryStore();
@@ -239,8 +240,8 @@ const backfillPageCount = ref(5);
 const backfillPageSize = ref(100);
 const backfillForce = ref(false);
 let countdownTimer: number | undefined;
-const { start: startBackfillPolling, polling } = useBackfillPolling(refreshBackfillProgress, () => {
-  lottery.syncError = '回填进度读取失败，请刷新页面重试。';
+const { start: startBackfillPolling, polling } = useBackfillPolling(() => lottery.refreshBackfill(), () => {
+  lottery.syncError = '回填进度读取失败，请重新查看进度或刷新页面。';
 });
 
 const InfoBlock = defineComponent({
@@ -429,47 +430,7 @@ const syncPageSize = computed(() => String(lottery.syncStatus?.page_size ?? 100)
 const nextRunLabel = computed(() =>
   lottery.syncStatus?.next_run_at ? formatDateTime(lottery.syncStatus.next_run_at) : '--',
 );
-const latestBackfillTask = computed(
-  () => lottery.syncRuns?.items.find((run) => run.sync_type === 'backfill') ?? null,
-);
-const backfillSummary = computed(() => {
-  const run = lottery.latestBackfillRun;
-  if (lottery.latestBackfillJob) return lottery.latestBackfillJob.message;
-  if (!run) return '历史回填用于补齐更早年份数据，完成后同期分析和统计样本会更完整。';
-  return [
-    `状态 ${run.status}`,
-    `执行 ${run.executed_pages}/${run.page_count} 页`,
-    `新增 ${run.inserted_count}`,
-    `更新 ${run.updated_count}`,
-    `跳过 ${run.skipped_count}`,
-  ].join(' · ');
-});
-const backfillProgressText = computed(() => {
-  const task = latestBackfillTask.value;
-  if (!task && lottery.latestBackfillJob) {
-    return `后台任务已排队：从第 ${lottery.latestBackfillJob.start_page} 页开始，计划执行 ${lottery.latestBackfillJob.page_count} 页。`;
-  }
-  if (!task) return '';
-  const page = task.requested_page ? `第 ${task.requested_page} 页` : '回填页';
-  return `最近回填任务 #${task.run_id} · ${page} · 新增 ${task.inserted_count} / 更新 ${task.updated_count} / 跳过 ${task.skipped_count}`;
-});
-const backfillProgressStatus = computed(() => {
-  const status = latestBackfillTask.value?.status;
-  if (!status && lottery.latestBackfillJob) return '已排队';
-  if (status === 'running') return '运行中';
-  if (status === 'success') return '成功';
-  if (status === 'partial_success') return '部分成功';
-  if (status === 'failed') return '失败';
-  return status ?? '';
-});
-const backfillProgressTag = computed((): 'success' | 'warning' | 'danger' | 'info' | '' => {
-  const status = latestBackfillTask.value?.status;
-  if (!status && lottery.latestBackfillJob) return 'info';
-  if (status === 'success') return 'success';
-  if (status === 'partial_success' || status === 'running') return 'warning';
-  if (status === 'failed') return 'danger';
-  return '';
-});
+const batch = computed(() => backfillProgress(lottery.latestBackfillJob));
 
 function formatMoney(value: string | null): string {
   if (!value) return '--';
@@ -518,15 +479,6 @@ onBeforeUnmount(() => {
     window.clearInterval(countdownTimer);
   }
 });
-
-async function refreshBackfillProgress(): Promise<boolean> {
-  await Promise.all([lottery.loadSyncState(), lottery.loadDraws(), lottery.loadDrawCoverage()]);
-  const runningBackfill = lottery.hasRunningBackfill;
-  if (!runningBackfill) {
-    await lottery.loadStatistics();
-  }
-  return runningBackfill;
-}
 </script>
 
 <style scoped>

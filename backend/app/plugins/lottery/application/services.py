@@ -20,6 +20,8 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.core.config.settings import Settings, get_settings
+from app.core.time import utcnow
+from app.plugins.lottery.application import backfill
 from app.plugins.lottery.domain.constants import (
     DLT_DISCLAIMER,
     DLT_GAME_CODE,
@@ -38,7 +40,10 @@ from app.plugins.lottery.infrastructure.persistence.models import (
     LotterySavedCombinationModel,
     LotterySyncRunModel,
 )
-from app.plugins.lottery.infrastructure.persistence.repositories import LotteryRepository
+from app.plugins.lottery.infrastructure.persistence.repositories import (
+    BACKFILL_JOB,
+    LotteryRepository,
+)
 from app.plugins.lottery.infrastructure.persistence.sync_guard import draw_sync_guard
 from app.plugins.lottery.infrastructure.sources.five_hundred import FiveHundredDrawSource
 from app.plugins.lottery.infrastructure.sources.sporttery import SportteryDrawSource
@@ -2077,11 +2082,67 @@ class LotteryService:
                 )
             yield guard_id
 
-    def sync_draws(self, command: DrawSyncCommand) -> dict[str, object]:
-        with self.available_sync_slot() as guard_id:
-            return self._sync_draws_locked(command, guard_id)
+    def queue_backfill(
+        self, *, start_page: int, page_count: int, page_size: int, force: bool,
+    ) -> dict[str, object]:
+        # Reserve before responding, including the gap before the background worker starts.
+        with self.available_sync_slot():
+            active = self.repository.get_backfill_job()
+            if active and active.status in backfill.ACTIVE:
+                if not backfill.expired(active):
+                    raise AppError(ErrorCode.lottery_sync_already_running, "已有回填批次。", 409)
+                backfill.interrupt(active)
+            job = self.repository.create_sync_run(
+                game_code=DLT_GAME_CODE, source="automatic", sync_type=BACKFILL_JOB,
+                requested_page=start_page, requested_page_size=page_size, source_url=None,
+            )
+            job.status = "queued"
+            job.raw_metadata_json = json.dumps(
+                {"page_count": page_count, "executed_pages": 0, "force": force}
+            )
+            self.repository.db.commit()
+            return backfill.describe(job)
 
-    def _sync_draws_locked(self, command: DrawSyncCommand, guard_id: str | None) -> dict[str, object]:
+    def run_backfill_job(self, job_id: int) -> None:
+        if not self.repository.claim_backfill_job(job_id, backfill.STALE_AFTER):
+            return
+        job = self.repository.get_backfill_job(job_id)
+        if job is None:
+            return
+        meta = json.loads(job.raw_metadata_json)
+        try:
+            self.backfill_draws(
+                start_page=job.requested_page, page_size=job.requested_page_size,
+                page_count=meta["page_count"], force=meta["force"], job=job,
+            )
+        except Exception:
+            # A source-initialisation or guard failure can happen before any page is recorded.
+            self.repository.db.rollback()
+            self.repository.db.refresh(job)
+            if job.status in backfill.ACTIVE:
+                backfill.interrupt(job)
+                self.repository.db.commit()
+            logger.exception("Lottery backfill job {} stopped.", job_id)
+
+    def sync_draws(
+        self, command: DrawSyncCommand, *, job: LotterySyncRunModel | None = None,
+    ) -> dict[str, object]:
+        with self.available_sync_slot() as guard_id:
+            if job is None and command.sync_type == "backfill":
+                active = self.repository.get_backfill_job()
+                if active and active.status in backfill.ACTIVE and not backfill.expired(active):
+                    raise AppError(ErrorCode.lottery_sync_already_running, "已有回填批次。", 409)
+            if job is not None:
+                self.repository.db.refresh(job)
+                if job.status != "running" or backfill.expired(job):
+                    raise AppError(ErrorCode.lottery_sync_already_running, "回填批次已失效。", 409)
+                job.updated_at = utcnow()
+            return self._sync_draws_locked(command, guard_id, job)
+
+    def _sync_draws_locked(
+        self, command: DrawSyncCommand, guard_id: str | None,
+        job: LotterySyncRunModel | None = None,
+    ) -> dict[str, object]:
         if guard_id:
             self.repository.finish_interrupted_syncs(DLT_GAME_CODE, guard_id)
         settings = get_settings()
@@ -2108,19 +2169,19 @@ class LotteryService:
             )
             for record in source_page.records:
                 fetched_count += 1
+                detail = {
+                    "issue_no": record.issue_no,
+                    "draw_date": record.draw_date.isoformat(),
+                    "action": "failed",
+                }
+                sync_details.append(detail)
                 rule = self.repository.get_rule_for_issue_no(record.issue_no)
                 action = self.repository.upsert_draw(
                     record,
                     force=command.force,
                     rule_version_id=rule.id if rule else None,
                 )
-                sync_details.append(
-                    {
-                        "issue_no": record.issue_no,
-                        "draw_date": record.draw_date.isoformat(),
-                        "action": action,
-                    }
-                )
+                detail["action"] = action
                 if action == "inserted":
                     inserted_count += 1
                 elif action == "updated":
@@ -2142,48 +2203,43 @@ class LotteryService:
                 raw_metadata={
                     **source_page.raw_metadata,
                     "details": sync_details,
+                    **({"backfill_job_id": job.id} if job is not None else {}),
                 },
                 source=source_page.source,
                 source_url=source_page.source_url,
             )
+            if job is not None:
+                backfill.advance(job, run)
             self.repository.db.commit()
-            return self._serialize_sync_run(run)
-        except AppError as exc:
-            self.repository.db.rollback()
-            run = self.repository.db.merge(run)
-            self.repository.finish_sync_run(
-                run,
-                status="failed",
-                fetched_count=fetched_count,
-                inserted_count=inserted_count,
-                updated_count=updated_count,
-                skipped_count=skipped_count,
-                failed_count=max(failed_count, 1),
-                latest_issue_no=latest_issue_no,
-                error_code=exc.code.value,
-                error_message=exc.message,
-                raw_metadata={"details": sync_details},
-            )
-            self.repository.db.commit()
-            return self._serialize_sync_run(run)
         except Exception as exc:
             self.repository.db.rollback()
             run = self.repository.db.merge(run)
+            # The page is one transaction. Keep attempted actions for diagnosis only.
+            metadata = {
+                "attempted": sync_details,
+                "details": [{**item, "action": "failed"} for item in sync_details],
+            }
+            if job is not None:
+                metadata["backfill_job_id"] = job.id
             self.repository.finish_sync_run(
                 run,
                 status="failed",
                 fetched_count=fetched_count,
-                inserted_count=inserted_count,
-                updated_count=updated_count,
-                skipped_count=skipped_count,
-                failed_count=max(failed_count, 1),
-                latest_issue_no=latest_issue_no,
-                error_code=ErrorCode.internal_error.value,
-                error_message=str(exc),
-                raw_metadata={"details": sync_details},
+                inserted_count=0,
+                updated_count=0,
+                skipped_count=0,
+                failed_count=max(fetched_count, 1),
+                latest_issue_no=None,
+                error_code=exc.code.value if isinstance(exc, AppError) else ErrorCode.internal_error.value,
+                error_message=exc.message if isinstance(exc, AppError) else str(exc),
+                raw_metadata=metadata,
             )
+            if job is not None:
+                backfill.advance(job, run)
             self.repository.db.commit()
-            raise
+            if not isinstance(exc, AppError):
+                raise
+        return self._serialize_sync_run(run)
 
     def backfill_draws(
         self,
@@ -2192,6 +2248,7 @@ class LotteryService:
         page_count: int = 3,
         page_size: int = 100,
         force: bool = False,
+        job: LotterySyncRunModel | None = None,
     ) -> dict[str, object]:
         runs: list[dict[str, object]] = []
         totals = {
@@ -2209,7 +2266,8 @@ class LotteryService:
                     page=page,
                     page_size=page_size,
                     force=force,
-                )
+                ),
+                job=job,
             )
             runs.append(run)
             for key in totals:
