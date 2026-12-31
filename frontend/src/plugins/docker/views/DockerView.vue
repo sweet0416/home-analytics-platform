@@ -6,7 +6,7 @@
     <div class="grid metrics"><MetricCard label="容器" :value="status?.reachable ? String(status.containers) : '—'" meta="已发现的容器" :delay="60" /><MetricCard label="运行中" :value="status?.reachable ? String(status.running) : '—'" meta="当前 running 容器" :delay="110" /><MetricCard label="镜像" :value="status?.reachable && !resourceErrors.images ? String(images.length) : '—'" meta="本地镜像数量" :delay="160" /><MetricCard label="数据卷" :value="status?.reachable && !resourceErrors.volumes ? String(volumes.length) : '—'" meta="已发现的数据卷" :delay="210" /></div>
     <div v-if="status && !status.configured" class="panel setup-panel"><div class="panel-header"><div><h2 class="panel-title">等待配置只读连接</h2><span class="panel-meta">默认关闭 Docker 访问，避免未授权读取 Docker Socket。</span></div><el-tag type="info" effect="dark">未配置</el-tag></div><div class="panel-body setup-body"><p>在 Docker Stack 环境变量中开启 Docker 监控，然后重新部署 HAP。</p><code>DOCKER_ENABLED=true</code><small>连接通过内部 Docker Socket Proxy，代理不发布宿主机端口，并禁用写入和删除操作。</small></div></div>
     <div v-else-if="status?.reachable" class="docker-grid">
-      <section class="panel data-panel container-panel"><div class="panel-header"><div><h2 class="panel-title">容器</h2><span class="panel-meta">状态、资源和端口概览</span></div><span class="container-tools"><el-tag v-if="problematicCount" type="danger" effect="dark">{{ problematicCount }} 个异常</el-tag><el-tag v-else-if="containers.length" type="success" effect="dark">{{ runningCount }} 个运行中</el-tag><el-select v-model="containerFilter" size="small" aria-label="容器状态筛选"><el-option label="全部" value="all" /><el-option label="运行中" value="running" /><el-option label="异常" value="problematic" /><el-option label="已停止" value="stopped" /></el-select></span></div><div class="panel-body table-wrap"><table class="data-table"><thead><tr><th>名称</th><th>状态</th><th>CPU</th><th>内存</th><th>网络</th><th>镜像</th><th>端口</th></tr></thead><tbody><tr v-for="container in visibleContainers" :key="String(container.Id ?? container.Names)"><td><strong>{{ containerName(container) }}</strong></td><td><span class="state"><i :class="['status-dot', containerStatusClass(container)]"></i>{{ text(container.Status, '未知') }}</span></td><td>{{ statText(container, 'cpu_percent', '%') }}</td><td>{{ memoryText(container) }}</td><td>{{ networkText(container) }}</td><td class="truncate">{{ text(container.Image, '--') }}</td><td>{{ ports(container.Ports) }}</td></tr></tbody></table><div v-if="containers.length && !visibleContainers.length" class="empty-inline">当前筛选条件下暂无容器</div><div v-if="!containers.length" class="empty-inline">{{ resourceErrors.containers ? '容器读取失败' : '暂无容器数据' }}</div></div></section>
+      <section class="panel data-panel container-panel"><div class="panel-header"><div><h2 class="panel-title">容器</h2><span class="panel-meta">{{ statsLabel }}</span></div><span class="container-tools"><el-tag v-if="problematicCount" type="danger" effect="dark">{{ problematicCount }} 个异常</el-tag><el-tag v-else-if="containers.length" type="success" effect="dark">{{ runningCount }} 个运行中</el-tag><el-select v-model="containerFilter" size="small" aria-label="容器状态筛选"><el-option label="全部" value="all" /><el-option label="运行中" value="running" /><el-option label="异常" value="problematic" /><el-option label="已停止" value="stopped" /></el-select></span></div><div class="panel-body table-wrap"><table class="data-table"><thead><tr><th>名称</th><th>状态</th><th>CPU</th><th>内存</th><th>网络</th><th>镜像</th><th>端口</th></tr></thead><tbody><tr v-for="container in visibleContainers" :key="String(container.Id ?? container.Names)"><td><strong>{{ containerName(container) }}</strong></td><td><span class="state"><i :class="['status-dot', containerStatusClass(container)]"></i>{{ text(container.Status, '未知') }}</span></td><td>{{ statText(container, 'cpu_percent', '%') }}</td><td>{{ memoryText(container) }}</td><td>{{ networkText(container) }}</td><td class="truncate">{{ text(container.Image, '--') }}</td><td>{{ ports(container.Ports) }}</td></tr></tbody></table><div v-if="containers.length && !visibleContainers.length" class="empty-inline">当前筛选条件下暂无容器</div><div v-if="!containers.length" class="empty-inline">{{ resourceErrors.containers ? '容器读取失败' : '暂无容器数据' }}</div></div></section>
       <section class="panel data-panel"><div class="panel-header"><div><h2 class="panel-title">镜像</h2><span class="panel-meta">本地镜像与占用空间</span></div></div><div class="panel-body compact-list"><div v-for="image in images.slice(0, 8)" :key="String(image.Id)" class="list-row"><div><strong>{{ text(image.RepoTags, '无标签镜像') }}</strong><small>{{ text(image.Id, '--').slice(0, 19) }}</small></div><span>{{ imageSize(image.Size) }}</span></div><div v-if="!images.length" class="empty-inline">{{ resourceErrors.images ? '镜像读取失败' : '暂无镜像数据' }}</div></div></section>
       <section class="panel data-panel"><div class="panel-header"><div><h2 class="panel-title">数据卷</h2><span class="panel-meta">名称和存储驱动</span></div></div><div class="panel-body compact-list"><div v-for="volume in volumes.slice(0, 8)" :key="String(volume.Name)" class="list-row"><div><strong>{{ text(volume.Name, '未命名卷') }}</strong><small>{{ text(volume.Mountpoint, '--') }}</small></div><span>{{ text(volume.Driver, 'local') }}</span></div><div v-if="!volumes.length" class="empty-inline">暂无数据卷</div></div></section>
     </div>
@@ -14,6 +14,8 @@
 </template>
 
 <script setup lang="ts">
+import { sampleStats } from '../sampleStats';
+import { useSystemStore } from '@/stores/system';
 import { Refresh } from '@element-plus/icons-vue';
 import { computed, onMounted, reactive, ref } from 'vue';
 import MetricCard from '@/components/metric/MetricCard.vue';
@@ -22,6 +24,18 @@ import { fetchDockerContainerStats, fetchDockerContainers, fetchDockerImages, fe
 const loading = ref(false); const statsLoading = ref(false); const statsError = ref(false); const status = ref<DockerStatus | null>(null); const containers = ref<Record<string, unknown>[]>([]); const images = ref<Record<string, unknown>[]>([]); const volumes = ref<Record<string, unknown>[]>([]); const errorMessage = ref(''); const refreshedAt = ref<Date | null>(null); const containerFilter = ref<'all' | 'running' | 'problematic' | 'stopped'>('all');
 const resourceErrors = reactive({ containers: false, images: false, volumes: false });
 const runningCount = computed(() => containers.value.filter((item) => item.State === 'running').length);
+const system = useSystemStore();
+const sampledCount = ref(0);
+const statsLabel = computed(() => {
+  if (resourceErrors.containers) return '容器列表读取失败';
+  if (!runningCount.value) return '暂无运行容器';
+  const label = '资源采样 ' + sampledCount.value + ' / ' + runningCount.value;
+  if (statsLoading.value) return label + ' · 采集中';
+  if (sampledCount.value < runningCount.value) {
+    return label + (statsError.value ? ' · 部分请求失败' : ' · 部分指标未返回');
+  }
+  return label;
+});
 const problematicCount = computed(() => containers.value.filter((item) => isProblematic(item)).length);
 const visibleContainers = computed(() => containers.value.filter((item) => containerFilter.value === 'all' || containerFilter.value === 'running' && item.State === 'running' || containerFilter.value === 'problematic' && isProblematic(item) || containerFilter.value === 'stopped' && item.State !== 'running'));
 const connectionClass = computed(() => !status.value?.configured ? 'is-muted' : status.value.reachable ? 'is-online' : 'is-warning');
@@ -61,10 +75,12 @@ async function loadAll(): Promise<void> {
     volumes.value = v.status === 'fulfilled' ? v.value.data : [];
     if (Object.values(resourceErrors).some(Boolean)) errorMessage.value = '部分 Docker 资源读取失败，请稍后重试。';
     refreshedAt.value = new Date();
+    sampledCount.value = 0;
     statsLoading.value = true;
     statsError.value = false;
     await loadContainerStats();
   } catch (error) {
+    void system.fetchHealth();
     status.value = null;
     errorMessage.value = error instanceof Error ? error.message : 'Docker 状态读取失败';
   } finally {
@@ -74,20 +90,14 @@ async function loadAll(): Promise<void> {
 }
 
 async function loadContainerStats(): Promise<void> {
-  try {
-    const containerIds = containers.value
-      .filter((container) => container.State === 'running')
-      .map((container) => String(container.Id ?? ''))
-      .filter(Boolean);
-    if (!containerIds.length) return;
-    const response = await fetchDockerContainerStats(containerIds);
-    const statsById = new Map(response.data.map((item) => [String(item.id), item]));
-    containers.value = containers.value.map((container) => ({ ...container, stats: statsById.get(String(container.Id)) }));
-  } catch {
-    statsError.value = true;
-    if (!errorMessage.value) errorMessage.value = '容器资源统计读取失败，基础状态仍可用。';
-  }
+  const ids = containers.value.filter(c => c.State === 'running')
+    .map(c => String(c.Id ?? '')).filter(Boolean);
+  const { stats, failed } = await sampleStats(ids, status.value?.stats_limit, fetchDockerContainerStats,
+    count => { sampledCount.value = count; });
+  statsError.value = failed;
+  containers.value = containers.value.map(c => ({ ...c, stats: stats.get(String(c.Id)) }));
 }
+
 onMounted(loadAll);
 </script>
 

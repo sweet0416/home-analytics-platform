@@ -151,7 +151,7 @@
             </el-tooltip>
           </div>
           <div v-if="tasks.length && !visibleTasks.length" class="empty-inline">当前筛选条件下暂无任务</div>
-          <div v-if="!tasks.length" class="empty-inline">{{ resourceErrors.tasks ? '任务读取失败' : '暂无任务数据' }}</div>
+          <div v-if="!tasks.length" class="empty-inline">{{ resourceErrors.tasks ? '任务读取失败' : missingNodes ? '已读取节点暂无任务' : '暂无任务数据' }}</div>
         </div>
       </section>
     </div>
@@ -178,6 +178,7 @@ const nodes = ref<Record<string, unknown>[]>([]);
 const guests = ref<Record<string, unknown>[]>([]);
 const storage = ref<Record<string, unknown>[]>([]);
 const tasks = ref<Record<string, unknown>[]>([]);
+const missingNodes = ref(0);
 const taskFilter = ref<'all' | 'success' | 'failed' | 'stopped'>('all');
 const errorMessage = ref('');
 const refreshedAt = ref<Date | null>(null);
@@ -249,6 +250,11 @@ async function loadAll(): Promise<void> {
       }
     });
     if (hasResourceError.value) errorMessage.value = 'PVE 已连接，但部分资源接口读取失败；页面将保留能够正常返回的数据。';
+    const taskResult = results[3];
+    missingNodes.value = taskResult.status === 'fulfilled' ? taskResult.value.unavailable_nodes ?? 0 : 0;
+    if (missingNodes.value) {
+      errorMessage.value += '近期任务不完整，' + missingNodes.value + ' 个节点读取失败。';
+    }
     refreshedAt.value = new Date();
   } catch (error) {
     status.value = null;

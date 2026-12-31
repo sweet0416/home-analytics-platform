@@ -1,5 +1,7 @@
+import os
 import shutil
 import sqlite3
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote
@@ -126,7 +128,7 @@ class DatabaseBackupService:
         return path
 
     def _list_backup_files(self) -> list[DatabaseBackupRead]:
-        backup_dir = self._prepare_backup_directory()
+        backup_dir = self._settings.backup_dir
         return sorted(
             [self._read_backup_file(path) for path in backup_dir.glob("hap_*.db")],
             key=lambda item: item.created_at,
@@ -137,22 +139,32 @@ class DatabaseBackupService:
         backup_dir = self._settings.backup_dir
         backup_dir.mkdir(parents=True, exist_ok=True)
 
-        # Older deployments stored backups below the SQLite volume. Copy them
-        # once into the dedicated backup volume after the path is upgraded.
-        database_path = self._get_sqlite_database_path()
-        legacy_dir = database_path.parent / "backups"
-        if legacy_dir.resolve() == backup_dir.resolve() or not legacy_dir.is_dir():
+        # Only a writer performs this one-time upgrade. Listing backups never
+        # recreates files removed by retention. Keep the legacy source untouched.
+        legacy_dir = self._get_sqlite_database_path().parent / "backups"
+        marker = backup_dir / ".legacy-sqlite-imported-v1"
+        if marker.exists() or not legacy_dir.is_dir() or legacy_dir.resolve() == backup_dir.resolve():
             return backup_dir
 
-        for legacy_path in legacy_dir.glob("hap_*.db"):
-            target_path = backup_dir / legacy_path.name
-            if target_path.exists():
-                continue
-            try:
-                shutil.copy2(legacy_path, target_path)
-                logger.info("Migrated legacy SQLite backup: {} -> {}", legacy_path, target_path)
-            except OSError as exc:
-                logger.warning("Failed to migrate legacy SQLite backup {}: {}", legacy_path, exc)
+        try:
+            retained = self._list_backup_files()
+            limit = self._settings.backup_retention_count
+            cutoff = retained[limit - 1].created_at.timestamp() if len(retained) >= limit else None
+            for source in legacy_dir.glob("hap_*.db"):
+                dest = backup_dir / source.name
+                if dest.exists() or (cutoff is not None and source.stat().st_mtime < cutoff):
+                    continue
+                # A crash must never leave a half-copied backup in the restore list.
+                with tempfile.TemporaryDirectory(dir=backup_dir) as scratch:
+                    staged = Path(scratch) / source.name
+                    shutil.copy2(source, staged)
+                    try:
+                        os.link(staged, dest)
+                    except FileExistsError:
+                        continue
+            marker.touch()
+        except OSError as exc:
+            logger.warning("Legacy backup import incomplete; retry on next backup: {}", exc)
         return backup_dir
 
     def _get_sqlite_database_path(self) -> Path:

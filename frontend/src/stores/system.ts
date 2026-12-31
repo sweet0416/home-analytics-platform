@@ -139,6 +139,7 @@ export interface DatabaseBackupList {
 
 export const useSystemStore = defineStore('system', {
   state: () => ({
+    healthCheckedAt: 0,
     health: null as HealthStatus | null,
     backups: null as DatabaseBackupList | null,
     notifications: null as NotificationStatus | null,
@@ -165,6 +166,7 @@ export const useSystemStore = defineStore('system', {
         this.health = null;
         this.error = error instanceof Error ? error.message : 'Backend is not reachable';
       } finally {
+        this.healthCheckedAt = Date.now();
         this.loading = false;
       }
     },

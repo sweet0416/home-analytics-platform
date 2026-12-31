@@ -11,6 +11,7 @@ class DockerStatusRead(BaseModel):
     reachable: bool
     docker_version: str | None = None
     containers: int = 0
+    stats_limit: int = 20
     running: int = 0
     problematic: int = 0
     error: str | None = None

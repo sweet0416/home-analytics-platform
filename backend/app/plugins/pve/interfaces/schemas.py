@@ -17,3 +17,4 @@ class PveResourceRead(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     data: list[dict[str, Any]]
+    unavailable_nodes: int = 0

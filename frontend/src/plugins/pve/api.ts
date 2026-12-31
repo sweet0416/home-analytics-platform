@@ -11,6 +11,7 @@ export interface PveStatus {
 }
 
 export interface PveResourceResponse {
+  unavailable_nodes?: number;
   data: Record<string, unknown>[];
 }
 

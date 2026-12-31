@@ -1,7 +1,7 @@
 from typing import Any
 
 from app.core.config.settings import Settings
-from app.plugins.pve.infrastructure.proxmox_api import ProxmoxApiClient
+from app.plugins.pve.infrastructure.proxmox_api import ProxmoxApiClient, ProxmoxApiError
 
 
 class PveService:
@@ -39,23 +39,42 @@ class PveService:
     def storage(self) -> list[dict[str, Any]]:
         return self.client.get_storage()
 
-    def tasks(self) -> list[dict[str, Any]]:
+    def tasks(self, *, unavailable: list[str] | None = None) -> list[dict[str, Any]]:
         limit = self.settings.pve_tasks_limit
         try:
             return self.client.get_tasks(limit)
-        except Exception:  # noqa: BLE001
-            # Some PVE installations restrict the cluster-wide task endpoint.
-            # Fall back to the node-scoped read-only endpoint so one limitation
-            # does not hide all recent task data.
-            tasks: list[dict[str, Any]] = []
-            for node in self.client.get_nodes():
-                node_name = node.get("node")
-                if not isinstance(node_name, str) or not node_name:
-                    continue
-                try:
-                    tasks.extend(self.client.get_node_tasks(node_name, limit))
-                except Exception:  # noqa: BLE001
-                    continue
-                if len(tasks) >= limit:
-                    break
-            return tasks[:limit]
+        except ProxmoxApiError:
+            # A restricted cluster endpoint can still allow node-local reads.
+            nodes = self.client.get_nodes()
+
+        tasks: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        succeeded = 0
+        for node in nodes:
+            name = node.get("node")
+            if not isinstance(name, str) or not name:
+                continue
+            try:
+                batch = self.client.get_node_tasks(name, limit)
+            except ProxmoxApiError:
+                if unavailable is not None:
+                    unavailable.append(name)
+                continue
+            succeeded += 1
+            for item in batch:
+                upid = item.get("upid")
+                if isinstance(upid, str) and upid:
+                    if upid in seen:
+                        continue
+                    seen.add(upid)
+                tasks.append(item)
+        if not succeeded:
+            raise ProxmoxApiError("No PVE node task list was available")
+
+        def start_time(task: dict[str, Any]) -> int:
+            try:
+                return int(task.get("starttime") or 0)
+            except (ValueError, TypeError):
+                return 0
+
+        return sorted(tasks, key=start_time, reverse=True)[:limit]

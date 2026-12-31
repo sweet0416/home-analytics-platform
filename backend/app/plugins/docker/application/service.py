@@ -19,6 +19,7 @@ class DockerService:
             "docker_version": None,
             "containers": 0,
             "running": 0,
+            "stats_limit": self.client.settings.docker_stats_limit,
             "problematic": 0,
             "error": None,
         }

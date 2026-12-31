@@ -8,6 +8,7 @@ export interface DockerStatus {
   reachable: boolean;
   docker_version: string | null;
   containers: number;
+  stats_limit?: number;
   running: number;
   problematic: number;
   error: string | null;

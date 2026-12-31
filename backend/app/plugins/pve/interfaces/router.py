@@ -51,4 +51,8 @@ def get_pve_storage(service: PveService = Depends(get_pve_service)) -> ApiRespon
 
 @router.get("/tasks", response_model=ApiResponse[PveResourceRead])
 def get_pve_tasks(service: PveService = Depends(get_pve_service)) -> ApiResponse[PveResourceRead]:
-    return _read(service.tasks)
+    unavailable: list[str] = []
+    response = _read(lambda: service.tasks(unavailable=unavailable))
+    if unavailable and response.data is not None:
+        response.data.unavailable_nodes = len(unavailable)
+    return response
