@@ -577,7 +577,7 @@ class FundService:
             source=payload.source,
             note=payload.note,
         )
-        self.repository.update_position_navs(fund_id=fund.id, current_nav=payload.unit_nav)
+        self.repository.refresh_position_navs(fund_id=fund.id)
         self.repository.commit()
         return self._to_nav_record_read(record)
 
@@ -763,10 +763,7 @@ class FundService:
                 for item in history
             ],
         )
-        self.repository.update_position_navs(
-            fund_id=fund.id,
-            current_nav=latest.unit_nav,
-        )
+        self.repository.refresh_position_navs(fund_id=fund.id)
         self.repository.commit()
         return FundNavHistorySyncRead(
             fund_code=latest.fund_code,
@@ -787,7 +784,9 @@ class FundService:
         result = self._sync_latest_targets(targets)
         return FundWatchlistNavSyncRead(**result.model_dump())
 
-    def sync_tracked_navs(self) -> FundTrackedNavSyncRead:
+    def sync_tracked_navs(
+        self, *, previous: FundTrackedNavSyncRead | None = None,
+    ) -> FundTrackedNavSyncRead:
         targets_by_code: dict[str, tuple[str, str]] = {}
         for position in self.repository.list_positions():
             targets_by_code[position.fund.code] = (
@@ -799,11 +798,28 @@ class FundService:
                 item.fund.name,
                 item.fund.fund_type,
             )
+        # Retain successes for today's report, but drop removed funds and pick up
+        # newly tracked codes. Only newly fetched records count toward "updated".
+        retained = {
+            item.fund_code: item.model_copy(update={"updated": False})
+            for item in (previous.items if previous else ())
+            if item.status == "succeeded" and item.fund_code in targets_by_code
+        }
         targets = [
             (fund_code, fund_name, fund_type)
             for fund_code, (fund_name, fund_type) in sorted(targets_by_code.items())
+            if fund_code not in retained
         ]
-        return self._sync_latest_targets(targets)
+        result = self._sync_latest_targets(targets)
+        if not retained:
+            return result
+        return FundTrackedNavSyncRead(
+            total=len(retained) + result.total,
+            succeeded=len(retained) + result.succeeded,
+            failed=result.failed,
+            updated=result.updated,
+            items=[*retained.values(), *result.items],
+        )
 
     def _sync_latest_targets(
         self,
@@ -915,7 +931,7 @@ class FundService:
             or previous.accumulated_nav != latest.accumulated_nav
             or previous.source != latest.source
         )
-        self.repository.update_position_navs(fund_id=fund.id, current_nav=latest.unit_nav)
+        self.repository.refresh_position_navs(fund_id=fund.id)
         self.repository.commit()
         return self._to_nav_record_read(record, updated=changed if detect_update else False)
 
@@ -941,6 +957,9 @@ class FundService:
                 status_code=404,
             )
         self.repository.delete_nav_record(record)
+        self.repository.refresh_position_navs(
+            fund_id=record.fund_id, removed_nav=record.unit_nav,
+        )
         self.repository.commit()
 
     def create_watchlist_item(self, payload: FundWatchlistCreate) -> FundWatchlistRead:

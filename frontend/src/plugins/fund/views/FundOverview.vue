@@ -57,7 +57,7 @@
         </el-button>
       </div>
       <div class="panel-body">
-        <div class="watchlist-form">
+        <div class="watchlist-form" :inert="savingWatch">
           <div v-if="editingWatchId !== null" class="edit-banner wide">
             正在编辑观察项 #{{ editingWatchId }}
           </div>
@@ -115,7 +115,7 @@
           <div class="form-actions wide">
             <el-button plain @click="resetWatchForm">{{ editingWatchId === null ? '清空' : '取消编辑' }}</el-button>
             <el-button plain :loading="lookingUpWatch" @click="lookupWatchFund">查询基金信息</el-button>
-            <el-button type="primary" :loading="savingWatch" @click="saveWatchItem">
+            <el-button type="primary" :loading="savingWatch" :disabled="lookingUpWatch" @click="saveWatchItem">
               {{ editingWatchId === null ? '加入观察池' : '更新观察项' }}
             </el-button>
           </div>
@@ -138,13 +138,13 @@
             <p>{{ item.watch_reason || '暂无关注原因' }}</p>
             <small class="watch-note">{{ item.tags || '未设置标签' }}</small>
             <div class="row-actions">
-              <el-button text size="small" @click="editWatchItem(item)">编辑</el-button>
+              <el-button text size="small" :disabled="savingWatch" @click="editWatchItem(item)">编辑</el-button>
               <el-button
                 text
                 size="small"
                 type="danger"
                 :loading="deletingWatchId === item.id"
-                @click="removeWatchItem(item)"
+                :disabled="savingWatch" @click="removeWatchItem(item)"
               >
                 删除
               </el-button>
@@ -167,7 +167,7 @@
         </div>
       </div>
       <div class="panel-body">
-        <div class="nav-form">
+        <div class="nav-form" :inert="savingNav || syncingNav">
           <label>
             <span>基金代码</span>
             <el-input v-model="navForm.fund_code" placeholder="例如 513100" />
@@ -205,8 +205,8 @@
           <div class="form-actions">
             <el-button plain @click="resetNavForm">清空</el-button>
             <el-button plain :loading="lookingUpNav" @click="lookupLatestNav">查询基金信息</el-button>
-            <el-button plain :loading="syncingNav" @click="syncLatestNav">自动获取最新净值</el-button>
-            <el-button type="primary" :loading="savingNav" @click="saveNavRecord">保存净值</el-button>
+            <el-button plain :loading="syncingNav" :disabled="lookingUpNav" @click="syncLatestNav">自动获取最新净值</el-button>
+            <el-button type="primary" :loading="savingNav" :disabled="lookingUpNav" @click="saveNavRecord">保存净值</el-button>
           </div>
         </div>
 
@@ -267,7 +267,7 @@
             导出持仓 CSV
           </el-button>
         </div>
-        <div class="position-form">
+        <div class="position-form" :inert="saving">
           <div v-if="editingPositionId !== null" class="edit-banner wide">
             正在编辑持仓 #{{ editingPositionId }}
           </div>
@@ -298,8 +298,9 @@
             <el-input-number v-model="form.cost_price" :min="0" :precision="4" :step="0.01" />
           </label>
           <label>
-            <span>总成本</span>
-            <el-input-number v-model="form.total_cost" :min="0" :precision="2" :step="100" />
+            <span>总成本 · {{ form.total_cost ? '手动，清空恢复自动' : '自动，含费用可手填' }}</span>
+            <el-input-number v-model="form.total_cost" :min="0" :precision="2" :step="100"
+              :placeholder="autoCost" aria-label="总成本" />
           </label>
           <label>
             <span>当前净值</span>
@@ -330,7 +331,7 @@
           <div class="form-actions">
             <el-button plain @click="resetForm">{{ editingPositionId === null ? '清空' : '取消编辑' }}</el-button>
             <el-button plain :loading="lookingUpPosition" @click="lookupPositionFund">查询基金信息</el-button>
-            <el-button type="primary" :loading="saving" @click="savePosition">
+            <el-button type="primary" :loading="saving" :disabled="positionSaveBlocked" @click="savePosition">
               {{ editingPositionId === null ? '保存持仓' : '更新持仓' }}
             </el-button>
           </div>
@@ -387,13 +388,13 @@
               {{ formatMoney(position.unrealized_profit) }}
             </span>
             <span class="row-actions">
-              <el-button text size="small" @click="editPosition(position)">编辑</el-button>
+              <el-button text size="small" :disabled="saving" @click="editPosition(position)">编辑</el-button>
               <el-button
                 text
                 size="small"
                 type="danger"
                 :loading="deletingPositionId === position.id"
-                @click="removePosition(position)"
+                :disabled="saving" @click="removePosition(position)"
               >
                 删除
               </el-button>
@@ -462,6 +463,7 @@
 
 <script setup lang="ts">
 import { localCalendarDate } from '@/plugins/fund/calendarDate';
+import { manualPositionCost, positionCost, reconcilePositionNav, useFundLookup } from '@/plugins/fund/fundForm';
 import { Download, Refresh, SortDown, SortUp } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { computed, onMounted, ref } from 'vue';
@@ -554,9 +556,6 @@ const isLoading = ref(false);
 const saving = ref(false);
 const savingWatch = ref(false);
 const savingNav = ref(false);
-const lookingUpWatch = ref(false);
-const lookingUpNav = ref(false);
-const lookingUpPosition = ref(false);
 const syncingNav = ref(false);
 const syncingWatchlist = ref(false);
 const deletingPositionId = ref<number | null>(null);
@@ -606,6 +605,48 @@ const navForm = ref<FundNavRecordCreate>({
   source: 'manual',
   note: '',
 });
+
+const autoCost = computed(() => positionCost(form.value.shares, form.value.cost_price)?.toFixed(2) ?? '份额 × 成本净值');
+const reportLookupError = (message: string) => ElMessage.warning(message);
+const { pending: lookingUpNav, lookup: lookupLatestNav } = useFundLookup(
+  navForm, lookupLatestFundNav, (latest) => {
+    navForm.value = {
+      fund_code: latest.fund_code,
+      fund_name: latest.fund_name,
+      fund_type: latest.fund_type,
+      nav_date: latest.nav_date,
+      unit_nav: Number(latest.unit_nav),
+      accumulated_nav: latest.accumulated_nav === null ? null : Number(latest.accumulated_nav),
+      source: latest.source,
+      note: buildSourceNote(latest),
+    };
+    ElMessage.success('已查询 ' + latest.fund_name + ' ' + latest.nav_date + ' 净值，尚未保存');
+  }, reportLookupError,
+);
+const { pending: lookingUpWatch, lookup: lookupWatchFund } = useFundLookup(
+  watchForm, lookupLatestFundNav, (latest) => {
+    watchForm.value = {
+      ...watchForm.value,
+      fund_code: latest.fund_code,
+      fund_name: latest.fund_name,
+      fund_type: latest.fund_type,
+    };
+    ElMessage.success('已查询 ' + latest.fund_name + '，尚未加入观察池');
+  }, reportLookupError,
+);
+const { pending: lookingUpPosition, lookup: lookupPositionFund } = useFundLookup(
+  form, lookupLatestFundNav, (latest) => {
+    form.value = {
+      ...form.value,
+      fund_code: latest.fund_code,
+      fund_name: latest.fund_name,
+      fund_type: latest.fund_type,
+      current_nav: Number(latest.unit_nav),
+      note: form.value.note || buildSourceNote(latest),
+    };
+    ElMessage.success('已查询 ' + latest.fund_name + ' ' + latest.nav_date + ' 净值，尚未保存持仓');
+  }, reportLookupError,
+);
 
 const labelMap: Record<string, string> = {
   scaffolded: '已接入',
@@ -821,17 +862,42 @@ function resetNavForm(): void {
   };
 }
 
+let holdingsRequest = 0;
+const loadingHoldings = ref(false);
+const positionSaveBlocked = computed(() => lookingUpPosition.value || (editingPositionId.value !== null && (
+  loadingHoldings.value || deletingNavId.value !== null || syncingWatchlist.value || syncingNav.value || savingNav.value
+)));
+
 async function loadHoldings(): Promise<void> {
-  const [nextPositions, nextSummary] = await Promise.all([
-    fetchFundPositions(),
-    fetchFundHoldingSummary(),
-  ]);
-  positions.value = nextPositions;
-  summary.value = nextSummary;
-  allocationRefreshKey.value += 1;
-  holdingRiskRefreshKey.value += 1;
-  cashFlowPerformanceRefreshKey.value += 1;
-  dailyReportRefreshKey.value += 1;
+  const request = ++holdingsRequest;
+  loadingHoldings.value = true;
+  try {
+    const [nextPositions, nextSummary] = await Promise.all([
+      fetchFundPositions(),
+      fetchFundHoldingSummary(),
+    ]);
+    if (request !== holdingsRequest) return;
+    const id = editingPositionId.value;
+    if (id !== null) {
+      const update = reconcilePositionNav(
+        form.value, positions.value.find(row => row.id === id), nextPositions.find(row => row.id === id),
+      );
+      if (update?.conflict) {
+        const latest = update.value === null ? '已清空' : '已更新为 ' + update.value;
+        ElMessage.warning('持仓净值' + latest + '。已保留表单中的修改，请核对后再保存。');
+      } else if (update) {
+        form.value = { ...form.value, current_nav: update.value };
+      }
+    }
+    positions.value = nextPositions;
+    summary.value = nextSummary;
+    allocationRefreshKey.value += 1;
+    holdingRiskRefreshKey.value += 1;
+    cashFlowPerformanceRefreshKey.value += 1;
+    dailyReportRefreshKey.value += 1;
+  } finally {
+    if (request === holdingsRequest) loadingHoldings.value = false;
+  }
 }
 
 async function loadWatchlist(): Promise<void> {
@@ -891,6 +957,7 @@ async function syncWatchlistNavs(): Promise<void> {
 }
 
 async function saveNavRecord(): Promise<void> {
+  if (savingNav.value || syncingNav.value || lookingUpNav.value) return;
   if (!navForm.value.fund_code.trim() || !navForm.value.fund_name.trim()) {
     ElMessage.warning('基金代码和名称不能为空');
     return;
@@ -920,6 +987,7 @@ async function saveNavRecord(): Promise<void> {
 }
 
 async function syncLatestNav(): Promise<void> {
+  if (savingNav.value || syncingNav.value || lookingUpNav.value) return;
   if (!navForm.value.fund_code.trim()) {
     ElMessage.warning('请先填写基金代码');
     return;
@@ -949,89 +1017,8 @@ async function syncLatestNav(): Promise<void> {
   }
 }
 
-async function lookupLatestNav(): Promise<void> {
-  if (!navForm.value.fund_code.trim()) {
-    ElMessage.warning('请先填写基金代码');
-    return;
-  }
-  lookingUpNav.value = true;
-  try {
-    const latest = await lookupLatestFundNav({
-      fund_code: navForm.value.fund_code,
-      fund_type: navForm.value.fund_type || 'unknown',
-    });
-    navForm.value = {
-      fund_code: latest.fund_code,
-      fund_name: latest.fund_name,
-      fund_type: latest.fund_type,
-      nav_date: latest.nav_date,
-      unit_nav: Number(latest.unit_nav),
-      accumulated_nav: latest.accumulated_nav === null ? null : Number(latest.accumulated_nav),
-      source: latest.source,
-      note: buildSourceNote(latest),
-    };
-    ElMessage.success(`已查询 ${latest.fund_name} ${latest.nav_date} 净值，尚未保存`);
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '查询基金信息失败');
-  } finally {
-    lookingUpNav.value = false;
-  }
-}
-
 function buildSourceNote(latest: FundLatestNav): string {
-  return `source_url=${latest.source_url}`;
-}
-
-async function lookupWatchFund(): Promise<void> {
-  if (!watchForm.value.fund_code.trim()) {
-    ElMessage.warning('请先填写基金代码');
-    return;
-  }
-  lookingUpWatch.value = true;
-  try {
-    const latest = await lookupLatestFundNav({
-      fund_code: watchForm.value.fund_code,
-      fund_type: watchForm.value.fund_type || 'unknown',
-    });
-    watchForm.value = {
-      ...watchForm.value,
-      fund_code: latest.fund_code,
-      fund_name: latest.fund_name,
-      fund_type: latest.fund_type,
-    };
-    ElMessage.success(`已查询 ${latest.fund_name}，尚未加入观察池`);
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '查询基金信息失败');
-  } finally {
-    lookingUpWatch.value = false;
-  }
-}
-
-async function lookupPositionFund(): Promise<void> {
-  if (!form.value.fund_code.trim()) {
-    ElMessage.warning('请先填写基金代码');
-    return;
-  }
-  lookingUpPosition.value = true;
-  try {
-    const latest = await lookupLatestFundNav({
-      fund_code: form.value.fund_code,
-      fund_type: form.value.fund_type || 'unknown',
-    });
-    form.value = {
-      ...form.value,
-      fund_code: latest.fund_code,
-      fund_name: latest.fund_name,
-      fund_type: latest.fund_type,
-      current_nav: Number(latest.unit_nav),
-      note: form.value.note || buildSourceNote(latest),
-    };
-    ElMessage.success(`已查询 ${latest.fund_name} ${latest.nav_date} 净值，尚未保存持仓`);
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '查询基金信息失败');
-  } finally {
-    lookingUpPosition.value = false;
-  }
+  return 'source_url=' + latest.source_url;
 }
 
 async function removeNavRecord(record: FundNavRecord): Promise<void> {
@@ -1053,7 +1040,7 @@ async function removeNavRecord(record: FundNavRecord): Promise<void> {
   try {
     await deleteFundNavRecord(record.id);
     ElMessage.success('净值记录已删除');
-    await loadNavRecords();
+    await handleHistorySynced().catch(() => ElMessage.warning('净值已删除，持仓或汇总刷新失败，请重试刷新'));
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '净值记录删除失败');
   } finally {
@@ -1062,6 +1049,7 @@ async function removeNavRecord(record: FundNavRecord): Promise<void> {
 }
 
 async function saveWatchItem(): Promise<void> {
+  if (savingWatch.value || lookingUpWatch.value) return;
   if (!watchForm.value.fund_code.trim() || !watchForm.value.fund_name.trim()) {
     ElMessage.warning('基金代码和名称不能为空');
     return;
@@ -1132,6 +1120,7 @@ async function removeWatchItem(item: FundWatchlistItem): Promise<void> {
 }
 
 async function savePosition(): Promise<void> {
+  if (saving.value || positionSaveBlocked.value) return;
   if (!form.value.fund_code.trim() || !form.value.fund_name.trim()) {
     ElMessage.warning('基金代码和名称不能为空');
     return;
@@ -1176,7 +1165,7 @@ function editPosition(position: FundPosition): void {
     account_name: position.account_name,
     shares: Number(position.shares),
     cost_price: Number(position.cost_price),
-    total_cost: Number(position.total_cost),
+    total_cost: manualPositionCost(position),
     current_nav: position.current_nav === null ? null : Number(position.current_nav),
     opened_at: position.opened_at,
     tags: position.tags,

@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import date, datetime
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -26,14 +27,47 @@ from app.plugins.fund.interfaces.schemas import (
     FundDailyInsightsRead,
     FundDailyReportRead,
     FundDailySnapshotRead,
+    FundTrackedNavSyncRead,
 )
 
 TIMEZONE = "Asia/Shanghai"
 JOB_ID = "fund_nav_auto_sync"
 
+
+@dataclass
+class _PendingUpdate:
+    day: date
+    previous: FundTrackedNavSyncRead | None = None
+    notified: bool = False
+
+
 _scheduler: BackgroundScheduler | None = None
 _last_run: dict[str, object] | None = None
 _completed_date: date | None = None
+_pending: _PendingUpdate | None = None
+
+
+def _restore_runs(repository: FundRepository, today: date) -> None:
+    global _completed_date, _last_run, _pending
+    _completed_date = _pending = _last_run = None
+    latest = repository.get_latest_nav_sync_run()
+    if latest is None:
+        return
+    _last_run = _run_to_dict(latest)
+    updated = repository.get_latest_updated_nav_sync_run()
+    if updated is None or updated.started_at.date() != today:
+        return
+    attempt = repository.get_latest_nav_sync_run(include_skipped=False)
+    if attempt is not None and attempt.status == "succeeded" and not attempt.failed:
+        _completed_date = today
+        return
+    # The legacy scheduler could mark a partial day as skipped and already send
+    # its report. Recover that attempt, then recheck all targets once on restart.
+    if attempt is not None:
+        _last_run = _run_to_dict(attempt)
+    _pending = _PendingUpdate(
+        today, notified="Daily report notification:" in updated.message,
+    )
 
 
 def start_fund_scheduler() -> None:
@@ -42,24 +76,14 @@ def start_fund_scheduler() -> None:
         logger.info("Fund NAV auto sync is disabled.")
         return
 
-    global _completed_date, _last_run, _scheduler
+    global _scheduler
     if _scheduler is not None and _scheduler.running:
         logger.info("Fund NAV auto sync scheduler is already running.")
         return
 
     db = SessionLocal()
     try:
-        repository = FundRepository(db)
-        latest_run = repository.get_latest_nav_sync_run()
-        if latest_run is not None:
-            _last_run = _run_to_dict(latest_run)
-        latest_updated_run = repository.get_latest_updated_nav_sync_run()
-        today = datetime.now(ZoneInfo(TIMEZONE)).date()
-        if (
-            latest_updated_run is not None
-            and latest_updated_run.finished_at.date() == today
-        ):
-            _completed_date = today
+        _restore_runs(FundRepository(db), datetime.now(ZoneInfo(TIMEZONE)).date())
     except Exception as exc:
         logger.warning("Fund NAV scheduler state could not be restored: {}", exc)
     finally:
@@ -107,7 +131,7 @@ def get_fund_scheduler_status() -> dict[str, object]:
 
 @guarded_job
 def _run_scheduled_fund_nav_sync() -> None:
-    global _completed_date, _last_run
+    global _completed_date, _last_run, _pending
     now = datetime.now(ZoneInfo(TIMEZONE))
     if _completed_date == now.date():
         message = "Fund NAV sync skipped because new NAV data was already saved today."
@@ -137,13 +161,26 @@ def _run_scheduled_fund_nav_sync() -> None:
         logger.info("Starting scheduled fund NAV sync.")
         settings = get_settings()
         service = FundService(repository, settings=settings)
-        result = service.sync_tracked_navs()
-        notification_summary = ""
+        if _pending is not None and _pending.day != now.date():
+            _pending = None
+        previous = _pending.previous if _pending else None
+        result = (
+            service.sync_tracked_navs(previous=previous)
+            if previous else service.sync_tracked_navs()
+        )
+        if result.updated > 0 and _pending is None:
+            _pending = _PendingUpdate(now.date())
+        if _pending is not None:
+            _pending.previous = result if result.failed else None
+        already_notified = _pending is not None and _pending.notified
+        notification_summary = "skipped (already processed)" if already_notified else ""
         history_summary = ""
         snapshot_summary = ""
         ai_summary_summary = ""
-        if result.updated > 0:
-            _completed_date = now.date()
+        # A successful retry can have zero new dates. A prior partial update
+        # still needs one complete report, including funds that succeeded earlier.
+        complete = _pending is not None and result.failed == 0
+        if complete and not already_notified:
             history_summary = _sync_holding_history(
                 service=service,
                 settings=settings,
@@ -204,6 +241,9 @@ def _run_scheduled_fund_nav_sync() -> None:
             skipped=False,
             message=message,
         )
+        if complete:
+            _completed_date = now.date()
+            _pending = None
     except Exception as exc:
         logger.exception("Scheduled fund NAV sync failed: {}", exc)
         repository.rollback()

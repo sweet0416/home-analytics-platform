@@ -183,9 +183,14 @@ class FundRepository:
         self.db.flush()
         return run
 
-    def get_latest_nav_sync_run(self) -> FundNavSyncRunModel | None:
+    def get_latest_nav_sync_run(
+        self, *, include_skipped: bool = True,
+    ) -> FundNavSyncRunModel | None:
+        query = select(FundNavSyncRunModel)
+        if not include_skipped:
+            query = query.where(FundNavSyncRunModel.skipped.is_(False))
         return self.db.scalar(
-            select(FundNavSyncRunModel).order_by(
+            query.order_by(
                 FundNavSyncRunModel.finished_at.desc(),
                 FundNavSyncRunModel.id.desc(),
             )
@@ -716,12 +721,27 @@ class FundRepository:
         self.db.delete(record)
         self.db.flush()
 
-    def update_position_navs(self, *, fund_id: int, current_nav: Decimal) -> None:
+    def refresh_position_navs(
+        self, *, fund_id: int, removed_nav: Decimal | None = None,
+    ) -> None:
+        # All NAV writes/deletes flush before this lookup, in the same transaction.
+        current_nav = self.db.scalar(
+            select(FundNavRecordModel.unit_nav)
+            .where(FundNavRecordModel.fund_id == fund_id)
+            .order_by(FundNavRecordModel.nav_date.desc())
+            .limit(1)
+        )
         positions = self.db.scalars(
             select(FundPositionModel).where(FundPositionModel.fund_id == fund_id)
         )
         now = utcnow()
         for position in positions:
+            # On deletion, only a price matching the removed quote can need repair.
+            # Preserve blank valuations and distinct manually entered prices.
+            if removed_nav is not None and position.current_nav != removed_nav:
+                continue
+            if position.current_nav == current_nav:
+                continue
             position.current_nav = current_nav
             position.updated_at = now
         self.db.flush()
